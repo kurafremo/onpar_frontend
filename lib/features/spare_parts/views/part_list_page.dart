@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/spare_part_provider.dart';
 import '../models/spare_part_model.dart';
-import 'brand_parts_page.dart';
+import '../../../core/widgets/product_card.dart';
 import 'add_part_page.dart';
 import 'part_detail_page.dart';
 import '../../../core/constants/app_colors.dart';
@@ -22,6 +23,8 @@ class PartsListPage extends ConsumerStatefulWidget {
 class _PartsListPageState extends ConsumerState<PartsListPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  String? _selectedBrand;
+  bool _showBrandGrid = false;
   Timer? _debounceTimer;
   final ScrollController _scrollController = ScrollController();
 
@@ -34,7 +37,11 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
   void _onScroll() {
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 200) {
-      ref.read(sparePartsProvider.notifier).fetchMore();
+      if (_selectedBrand != null) {
+        ref.read(brandPartsProvider(_selectedBrand!).notifier).fetchNextPage();
+      } else {
+        ref.read(sparePartsProvider.notifier).fetchMore();
+      }
     }
   }
 
@@ -175,23 +182,40 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
   @override
   Widget build(BuildContext context) {
     final isSearching = _searchQuery.trim().isNotEmpty;
-    final searchPartsAsync = isSearching ? ref.watch(sparePartsProvider) : null;
-    final brandSummaryAsync = !isSearching ? ref.watch(brandSummaryProvider) : null;
+    final allPartsAsync = ref.watch(sparePartsProvider);
+    final brandSummaryAsync = ref.watch(brandSummaryProvider);
 
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(
         title: Text(
-          isSearching ? 'Parça Arama Sonuçları' : 'Marka Kataloğu',
+          _selectedBrand != null
+              ? '$_selectedBrand Kataloğu'
+              : (isSearching ? 'Parça Arama Sonuçları' : 'Ürün Kataloğu'),
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
+        actions: [
+          IconButton(
+            icon: Icon(
+              _showBrandGrid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              color: AppColors.corporateNavy,
+            ),
+            tooltip: _showBrandGrid ? 'Liste Görünümü' : 'Marka Kartları',
+            onPressed: () {
+              setState(() {
+                _showBrandGrid = !_showBrandGrid;
+                if (_showBrandGrid) _selectedBrand = null;
+              });
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
           // ── Search bar ────────────────────────────────────────────────────
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -227,10 +251,18 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
               ),
             ),
           ),
+
+          // ── 3. Yatay Kaydırılabilir Filtreleme Çipleri (Horizontal Chips) ──
+          _buildBrandFilterChips(brandSummaryAsync),
+          const SizedBox(height: 4),
+
+          // ── Ana İçerik Bölgesi ────────────────────────────────────────────
           Expanded(
-            child: isSearching
-                ? _buildGlobalSearchResults(searchPartsAsync!)
-                : _buildBrandGrid(brandSummaryAsync!),
+            child: _selectedBrand != null
+                ? _buildBrandPartsList(_selectedBrand!)
+                : (_showBrandGrid && !isSearching
+                    ? _buildBrandGrid(brandSummaryAsync)
+                    : _buildAllPartsList(allPartsAsync)),
           ),
         ],
       ),
@@ -252,6 +284,257 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
     );
   }
 
+  /// Yatay kaydırılabilir (Horizontal ListView) marka filtreleme çipleri
+  Widget _buildBrandFilterChips(AsyncValue<List<Map<String, dynamic>>> brandSummaryAsync) {
+    return brandSummaryAsync.when(
+      data: (summaries) {
+        final brands = <String>[];
+        for (final item in summaries) {
+          final brand = (item['brand'] as String? ?? '').trim();
+          if (brand.isNotEmpty && brand != 'Diğer / Markasız' && !brands.contains(brand)) {
+            brands.add(brand);
+          }
+        }
+        brands.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+        // Eğer 'Diğer / Markasız' varsa en sona ekle
+        final hasOther = summaries.any((item) => (item['brand'] as String? ?? '').trim() == 'Diğer / Markasız');
+        if (hasOther) {
+          brands.add('Diğer / Markasız');
+        }
+
+        return Container(
+          height: 46,
+          margin: const EdgeInsets.only(top: 2, bottom: 4),
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: brands.length + 1,
+            separatorBuilder: (context, index) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                final isSelected = _selectedBrand == null;
+                return ChoiceChip(
+                  showCheckmark: false,
+                  avatar: Icon(
+                    Icons.apps_rounded,
+                    size: 15,
+                    color: isSelected ? Colors.white : AppColors.corporateNavy,
+                  ),
+                  label: const Text('Tümü'),
+                  labelStyle: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                    color: isSelected ? Colors.white : const Color(0xFF334155),
+                  ),
+                  selected: isSelected,
+                  selectedColor: AppColors.corporateNavy,
+                  backgroundColor: Colors.white,
+                  side: BorderSide(
+                    color: isSelected ? AppColors.corporateNavy : const Color(0xFFCBD5E1),
+                    width: isSelected ? 1.4 : 1.0,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _selectedBrand = null;
+                    });
+                  },
+                );
+              }
+
+              final brand = brands[index - 1];
+              final isSelected = _selectedBrand == brand;
+              return ChoiceChip(
+                showCheckmark: false,
+                avatar: Icon(
+                  Icons.branding_watermark_outlined,
+                  size: 14,
+                  color: isSelected ? Colors.white : AppColors.corporateNavy,
+                ),
+                label: Text(brand),
+                labelStyle: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? Colors.white : const Color(0xFF334155),
+                ),
+                selected: isSelected,
+                selectedColor: AppColors.corporateNavy,
+                backgroundColor: Colors.white,
+                side: BorderSide(
+                  color: isSelected ? AppColors.corporateNavy : const Color(0xFFCBD5E1),
+                  width: isSelected ? 1.4 : 1.0,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                onSelected: (selected) {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _selectedBrand = selected ? brand : null;
+                    _showBrandGrid = false;
+                  });
+                },
+              );
+            },
+          ),
+        );
+      },
+      loading: () => SizedBox(
+        height: 46,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: 6,
+          separatorBuilder: (context, index) => const SizedBox(width: 8),
+          itemBuilder: (context, index) => Container(
+            width: 78,
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+          ),
+        ),
+      ),
+      error: (e, stack) => const SizedBox.shrink(),
+    );
+  }
+
+  /// Seçili markaya ait parçaları listeleyen görünüm
+  Widget _buildBrandPartsList(String brand) {
+    final brandPartsAsync = ref.watch(brandPartsProvider(brand));
+
+    return brandPartsAsync.when(
+      data: (brandParts) {
+        final filteredParts = brandParts.where((part) {
+          if (_searchQuery.trim().isEmpty) return true;
+          final q = _searchQuery.toLowerCase();
+          final nameMatch = part.name.toLowerCase().contains(q);
+          final oemMatch = part.oemCode?.toLowerCase().contains(q) ?? false;
+          final barcodeMatch = part.barcode?.toLowerCase().contains(q) ?? false;
+          return nameMatch || oemMatch || barcodeMatch;
+        }).toList();
+
+        if (filteredParts.isEmpty) {
+          return StateFeedbackWidget.empty(
+            icon: Icons.search_off_rounded,
+            title: '$brand İçin Parça Bulunamadı',
+            message: _searchQuery.isNotEmpty
+                ? '"$_searchQuery" aramasıyla eşleşen $brand parçası bulunamadı.'
+                : '$brand markasına ait kayıtlı ürün bulunmuyor.',
+            actionLabel: _searchQuery.isNotEmpty ? 'Aramayı Temizle' : 'Tüm Parçaları Göster',
+            actionIcon: _searchQuery.isNotEmpty ? Icons.clear : Icons.apps_rounded,
+            onAction: () {
+              if (_searchQuery.isNotEmpty) {
+                _searchController.clear();
+                setState(() => _searchQuery = '');
+              } else {
+                setState(() => _selectedBrand = null);
+              }
+            },
+          );
+        }
+
+        return RefreshIndicator(
+          color: AppColors.corporateNavy,
+          onRefresh: () async {
+            ref.invalidate(brandPartsProvider(brand));
+          },
+          child: ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+            itemCount: filteredParts.length + 1,
+            itemBuilder: (context, index) {
+              if (index == filteredParts.length) return const SizedBox(height: 20);
+              final part = filteredParts[index];
+              return ProductCard(
+                part: part,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => PartDetailPage(part: part)),
+                ),
+              );
+            },
+          ),
+        );
+      },
+      loading: () => const Center(
+        child: CircularProgressIndicator(color: AppColors.corporateNavy),
+      ),
+      error: (e, st) => StateFeedbackWidget.error(
+        error: e,
+        onRetry: () => ref.invalidate(brandPartsProvider(brand)),
+      ),
+    );
+  }
+
+  /// Tüm parçaları listeleyen genel katalog görünümü
+  Widget _buildAllPartsList(AsyncValue<List<SparePart>> partsAsync) {
+    return partsAsync.when(
+      data: (parts) {
+        if (parts.isEmpty) {
+          return StateFeedbackWidget.empty(
+            icon: Icons.search_off_rounded,
+            title: 'Parça Bulunamadı',
+            message: _searchQuery.isNotEmpty
+                ? '"$_searchQuery" aramasıyla eşleşen parça kaydı bulunamadı.'
+                : 'Katalogda henüz kayıtlı parça bulunmuyor.',
+            actionLabel: _searchQuery.isNotEmpty ? 'Aramayı Temizle' : 'Yeni Parça Ekle',
+            actionIcon: _searchQuery.isNotEmpty ? Icons.clear : Icons.add_rounded,
+            onAction: () {
+              if (_searchQuery.isNotEmpty) {
+                _clearSearch();
+              } else {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const AddPartPage()),
+                );
+              }
+            },
+          );
+        }
+
+        return RefreshIndicator(
+          color: AppColors.corporateNavy,
+          onRefresh: () async {
+            ref.invalidate(sparePartsProvider);
+            ref.invalidate(brandSummaryProvider);
+          },
+          child: ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+            itemCount: parts.length + 1,
+            itemBuilder: (context, index) {
+              if (index == parts.length) return const SizedBox(height: 20);
+              final part = parts[index];
+              return ProductCard(
+                part: part,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => PartDetailPage(part: part)),
+                ),
+              );
+            },
+          ),
+        );
+      },
+      loading: () => const Center(
+        child: CircularProgressIndicator(color: AppColors.corporateNavy),
+      ),
+      error: (e, st) => StateFeedbackWidget.error(
+        error: e,
+        onRetry: () => ref.read(sparePartsProvider.notifier).search(_searchQuery.trim()),
+      ),
+    );
+  }
+
+  /// Marka özet kartları ızgara görünümü
   Widget _buildBrandGrid(AsyncValue<List<Map<String, dynamic>>> brandSummaryAsync) {
     return brandSummaryAsync.when(
       data: (summaries) {
@@ -280,7 +563,7 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
               color: AppColors.energeticOrange,
               onRefresh: () async => ref.invalidate(brandSummaryProvider),
               child: GridView.builder(
-                padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 100),
+                padding: const EdgeInsets.only(left: 16, right: 16, top: 10, bottom: 100),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: crossAxisCount,
                   crossAxisSpacing: 8,
@@ -303,12 +586,13 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
                   return Stack(
                     children: [
                       InkWell(
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => BrandPartsPage(brandName: brand),
-                          ),
-                        ),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _selectedBrand = brand;
+                            _showBrandGrid = false;
+                          });
+                        },
                         borderRadius: BorderRadius.circular(14),
                         child: Container(
                           width: double.infinity,
@@ -349,30 +633,22 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
                                 padding: const EdgeInsets.symmetric(horizontal: 4),
                                 child: Text(
                                   brand,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                    color: AppColors.corporateNavy,
-                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: AppColors.corporateNavy,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: AppColors.energeticOrange.withValues(alpha: 0.10),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  '$count Ürün',
-                                  style: const TextStyle(
-                                    color: AppColors.energeticOrange,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$count Çeşit',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey[600],
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
@@ -381,21 +657,24 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
                       ),
                       if (!isSystemBrand)
                         Positioned(
-                          top: -2,
-                          right: -2,
+                          top: 2,
+                          right: 2,
                           child: PopupMenuButton<String>(
-                            icon: const Icon(Icons.more_vert, size: 18, color: Colors.grey),
+                            icon: const Icon(Icons.more_vert, size: 16, color: Colors.grey),
                             padding: EdgeInsets.zero,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                             onSelected: (val) {
-                              if (val == 'edit') _editBrand(brand);
-                              if (val == 'delete') _deleteBrand(brand, count);
+                              if (val == 'edit') {
+                                _editBrand(brand);
+                              } else if (val == 'delete') {
+                                _deleteBrand(brand, count);
+                              }
                             },
                             itemBuilder: (context) => [
                               const PopupMenuItem(
                                 value: 'edit',
                                 child: Row(children: [
-                                  Icon(Icons.edit, size: 16),
+                                  Icon(Icons.edit, size: 16, color: AppColors.corporateNavy),
                                   SizedBox(width: 8),
                                   Text('Düzenle'),
                                 ]),
@@ -423,94 +702,6 @@ class _PartsListPageState extends ConsumerState<PartsListPage> {
       error: (error, stack) => StateFeedbackWidget.error(
         error: error,
         onRetry: () => ref.refresh(brandSummaryProvider),
-      ),
-    );
-  }
-
-  Widget _buildGlobalSearchResults(AsyncValue<List<SparePart>> searchPartsAsync) {
-    return searchPartsAsync.when(
-      data: (parts) {
-        if (parts.isEmpty) {
-          return StateFeedbackWidget.empty(
-            icon: Icons.search_off_rounded,
-            title: 'Parça Bulunamadı',
-            message: '"$_searchQuery" aramasıyla eşleşen parça kaydı bulunamadı.',
-            actionLabel: 'Aramayı Temizle',
-            actionIcon: Icons.clear,
-            onAction: () {
-              _searchController.clear();
-              setState(() => _searchQuery = '');
-              ref.read(sparePartsProvider.notifier).search('');
-            },
-          );
-        }
-
-        return ListView.builder(
-          controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-          itemCount: parts.length + 1,
-          itemBuilder: (context, index) {
-            if (index == parts.length) return const SizedBox(height: 20);
-            final part = parts[index];
-            final isLowStock = part.stockQuantity <= 5;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              elevation: 1,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                leading: CircleAvatar(
-                  backgroundColor: AppColors.corporateNavy.withValues(alpha: 0.08),
-                  child: const Icon(Icons.build_rounded, color: AppColors.corporateNavy, size: 20),
-                ),
-                title: Text(
-                  part.name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.corporateNavy,
-                  ),
-                ),
-                subtitle: Text(
-                  'Marka: ${part.brand ?? "Belirtilmemiş"} | OEM: ${part.oemCode ?? "-"} | Barkod: ${part.barcode ?? "-"}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '${part.sellPrice.toStringAsFixed(2)} ₺',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.successGreen,
-                        fontSize: 14,
-                      ),
-                    ),
-                    Text(
-                      'Stok: ${part.stockQuantity}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isLowStock ? AppColors.dangerRed : Colors.grey[600],
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => PartDetailPage(part: part)),
-                ),
-              ),
-            );
-          },
-        );
-      },
-      loading: () => const Center(
-        child: CircularProgressIndicator(color: AppColors.corporateNavy),
-      ),
-      error: (e, st) => StateFeedbackWidget.error(
-        error: e,
-        onRetry: () => ref.read(sparePartsProvider.notifier).search(_searchQuery.trim()),
       ),
     );
   }

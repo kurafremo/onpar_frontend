@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../providers/spare_part_provider.dart';
 import '../models/spare_part_model.dart';
 import '../models/sale_record_model.dart';
+import '../../../core/widgets/product_card.dart';
 import 'part_detail_page.dart';
 import 'add_part_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
@@ -243,162 +244,16 @@ class _BrandPartsPageState extends ConsumerState<BrandPartsPage> {
                               }
 
                               final part = filteredParts[index];
-                              final isCritical = part.stockQuantity <= 3;
-                              final isOut = part.stockQuantity <= 0;
-
-                              return Card(
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: BorderSide(
-                                    color: isOut 
-                                        ? Colors.red.shade200 
-                                        : (isCritical ? Colors.amber.shade200 : Colors.grey.shade200),
-                                  ),
-                                ),
-                                color: Colors.white,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) => PartDetailPage(part: part),
-                                      ),
-                                    );
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Container(
-                                          width: 50,
-                                          height: 50,
-                                          decoration: BoxDecoration(
-                                            color: isOut 
-                                                ? Colors.red.shade50 
-                                                : (isCritical ? Colors.amber.shade50 : const Color(0xFFF1F5F9)),
-                                            borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(
-                                              color: isOut 
-                                                  ? Colors.red.shade300 
-                                                  : (isCritical ? Colors.amber.shade300 : const Color(0xFFCBD5E1)),
-                                            ),
-                                          ),
-                                          child: Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              Text(
-                                                '${part.stockQuantity}',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 16,
-                                                  color: isOut 
-                                                      ? Colors.red.shade700 
-                                                      : (isCritical ? Colors.amber.shade900 : const Color(0xFF0F172A)),
-                                                ),
-                                              ),
-                                              Text(
-                                                'ADET',
-                                                style: TextStyle(
-                                                  fontSize: 9,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: isOut 
-                                                      ? Colors.red.shade700 
-                                                      : (isCritical ? Colors.amber.shade800 : const Color(0xFF64748B)),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                part.name,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 14,
-                                                  color: Color(0xFF0F172A),
-                                                ),
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Row(
-                                                children: [
-                                                  if (part.oemCode != null && part.oemCode!.isNotEmpty) ...[
-                                                    Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                                      decoration: BoxDecoration(
-                                                        color: const Color(0xFFF1F5F9),
-                                                        borderRadius: BorderRadius.circular(4),
-                                                      ),
-                                                      child: Text(
-                                                        'OEM: ${part.oemCode}',
-                                                        style: const TextStyle(
-                                                          fontSize: 11,
-                                                          color: Color(0xFF475569),
-                                                          fontFamily: 'monospace',
-                                                          fontWeight: FontWeight.w600,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 6),
-                                                  ],
-                                                  if (part.location != null && part.location!.isNotEmpty)
-                                                    Row(
-                                                      children: [
-                                                        const Icon(Icons.location_on_outlined, size: 12, color: Color(0xFF64748B)),
-                                                        const SizedBox(width: 2),
-                                                        Text(
-                                                          part.location!,
-                                                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 6),
-                                              Row(
-                                                children: [
-                                                  Text(
-                                                    currencyFormat.format(part.sellPrice),
-                                                    style: const TextStyle(
-                                                      fontWeight: FontWeight.w800,
-                                                      fontSize: 14,
-                                                      color: Color(0xFF0F172A),
-                                                    ),
-                                                  ),
-                                                  // [KURAL 1]: Alış Fiyatı Sadece Admin / Patron İçin Görünür
-                                                  if (isAdminOrPatron) ...[
-                                                    const SizedBox(width: 8),
-                                                    Text(
-                                                      'Alış: ${currencyFormat.format(part.buyPrice)}',
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        color: Colors.grey.shade600,
-                                                        decoration: TextDecoration.none,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        IconButton(
-                                          icon: const Icon(Icons.flash_on_rounded, color: Colors.amber, size: 22),
-                                          tooltip: 'Hızlı Satış Yap',
-                                          onPressed: part.stockQuantity <= 0 
-                                              ? null 
-                                              : () => _showQuickSaleModal(context, ref, part),
-                                        ),
-                                      ],
-                                    ),
+                              return ProductCard(
+                                part: part,
+                                showAdminPrice: isAdminOrPatron,
+                                onQuickSale: part.stockQuantity <= 0
+                                    ? null
+                                    : () => _showQuickSaleModal(context, ref, part),
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => PartDetailPage(part: part),
                                   ),
                                 ),
                               );

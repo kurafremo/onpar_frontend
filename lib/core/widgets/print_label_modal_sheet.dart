@@ -1,4 +1,4 @@
-// lib/features/spare_parts/widgets/print_label_modal_sheet.dart
+// lib/core/widgets/print_label_modal_sheet.dart
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +9,7 @@ import '../../features/spare_parts/providers/spare_part_provider.dart';
 import '../constants/app_colors.dart';
 import '../services/printer_service.dart';
 import '../utils/snackbar_utils.dart';
+import 'thermal_label_40x58_widget.dart';
 
 enum LabelFormat { largeBox1D, smallPart2D }
 
@@ -45,7 +46,7 @@ class PrintLabelBottomSheet extends ConsumerStatefulWidget {
 }
 
 class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
-  LabelFormat _selectedFormat = LabelFormat.largeBox1D;
+  LabelFormat _selectedFormat = LabelFormat.smallPart2D;
   late TextEditingController _quantityController;
   int _quantity = 1;
   bool _isPrinting = false;
@@ -74,6 +75,34 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
     HapticFeedback.selectionClick();
   }
 
+  Future<void> _handlePdfPrint() async {
+    setState(() => _isPrinting = true);
+    HapticFeedback.mediumImpact();
+
+    final targetPart = widget.part;
+    final vehicleModelText = targetPart.compatibleVehicles.isNotEmpty 
+        ? targetPart.compatibleVehicles.join(', ') 
+        : 'Genel';
+    final barcodeToPrint = targetPart.barcode ?? targetPart.oemCode ?? (targetPart.id != null ? 'ONPAR-${targetPart.id}' : 'ONPAR-0');
+
+    try {
+      await PrinterService.printPdf40x58Label(
+        partName: targetPart.name,
+        oemCode: targetPart.oemCode ?? '-',
+        compatibleVehicles: vehicleModelText,
+        qrData: barcodeToPrint,
+        quantity: _quantity,
+      );
+    } catch (e) {
+      debugPrint('PDF Yazdırma Hatası: $e');
+      if (mounted) {
+        AppSnackBar.showError(context, 'PDF yazdırma hatası: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isPrinting = false);
+    }
+  }
+
   Future<void> _handlePrint() async {
     setState(() => _isPrinting = true);
     HapticFeedback.mediumImpact();
@@ -100,7 +129,6 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
 
     // GERÇEK YAZICI MOTORU BAĞLANTISI VE KURUMSAL VERİLERİN GÖNDERİMİ
     try {
-      // Araç modellerini virgülle birleştirip tek metin yapıyoruz (Örn: "Clio, Megane")
       final vehicleModelText = targetPart.compatibleVehicles.isNotEmpty 
           ? targetPart.compatibleVehicles.join(', ') 
           : 'Genel';
@@ -223,6 +251,9 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
                     _buildSectionTitle(title: 'ETİKET FORMATI SEÇİN', badge: 'Termal Transfer (203 DPI)'),
                     const SizedBox(height: 10),
                     _buildLabelFormatSelector(),
+                    if (_selectedFormat == LabelFormat.smallPart2D) ...[
+                      _buildLivePreview(),
+                    ],
                     const SizedBox(height: 20),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -240,7 +271,7 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
                     const SizedBox(height: 10),
                     _buildQuantityInput(),
                     const SizedBox(height: 24),
-                    _buildPrimaryActionButton(),
+                    _buildActionButtons(),
                   ],
                 ),
               ),
@@ -347,22 +378,65 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
       children: [
         Expanded(
           child: _buildFormatCard(
-            format: LabelFormat.largeBox1D, title: 'Büyük Etiket', dimensions: '100 × 70 mm', barcodeType: '1D Barcode', subtitle: 'Koli & Dış Koli Sevkiyatı',
-            isSelected: _selectedFormat == LabelFormat.largeBox1D, wireframe: _build1DWireframe(),
+            format: LabelFormat.largeBox1D, 
+            title: 'Büyük Etiket', 
+            dimensions: '100 × 70 mm', 
+            barcodeType: '1D Barcode', 
+            subtitle: 'Koli & Dış Sevkiyat',
+            isSelected: _selectedFormat == LabelFormat.largeBox1D, 
+            wireframe: _build1DWireframe(),
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: _buildFormatCard(
-            format: LabelFormat.smallPart2D, title: 'Küçük Etiket', dimensions: '60 × 40 mm', barcodeType: '2D QR Code', subtitle: 'Tekli Poşet & Kutu',
-            isSelected: _selectedFormat == LabelFormat.smallPart2D, wireframe: _build2DWireframe(),
+            format: LabelFormat.smallPart2D, 
+            title: '40 × 58 mm Etiket', 
+            dimensions: '40 × 58 mm', 
+            barcodeType: '2D QR Code', 
+            subtitle: 'Tekli Poşet & Kutu (B2B)',
+            isSelected: _selectedFormat == LabelFormat.smallPart2D, 
+            wireframe: _build2DWireframe(),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildFormatCard({required LabelFormat format, required String title, required String dimensions, required String barcodeType, required String subtitle, required bool isSelected, required Widget wireframe}) {
+  Widget _buildLivePreview() {
+    final vehicleModelText = widget.part.compatibleVehicles.isNotEmpty
+        ? widget.part.compatibleVehicles.join(', ')
+        : 'Genel';
+    final barcodeToPrint = widget.part.barcode ?? widget.part.oemCode ?? (widget.part.id != null ? 'ONPAR-${widget.part.id}' : 'ONPAR-0');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        _buildSectionTitle(
+          title: 'CANLI BARKOD ETİKETİ ÖNİZLEMESİ',
+          badge: 'Strict 40×58 mm B2B',
+        ),
+        const SizedBox(height: 8),
+        ThermalLabel40x58Widget(
+          partName: widget.part.name,
+          oemCode: widget.part.oemCode ?? '-',
+          compatibleVehicles: vehicleModelText,
+          qrData: barcodeToPrint,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFormatCard({
+    required LabelFormat format, 
+    required String title, 
+    required String dimensions, 
+    required String barcodeType, 
+    required String subtitle, 
+    required bool isSelected, 
+    required Widget wireframe,
+  }) {
     return InkWell(
       onTap: () {
         setState(() => _selectedFormat = format);
@@ -448,21 +522,50 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
 
   Widget _build2DWireframe() {
     return Container(
-      height: 76, width: double.infinity, padding: const EdgeInsets.all(6),
+      height: 76, 
+      width: double.infinity, 
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Row(
+      child: Column(
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [Container(width: 24, height: 4, color: AppColors.corporateNavy), Container(width: 42, height: 3, color: const Color(0xFF334155)), Container(width: 30, height: 2.5, color: const Color(0xFF94A3B8)), Container(width: 20, height: 2, color: const Color(0xFFCBD5E1))],
+          const Center(
+            child: Text(
+              'ON-PAR',
+              style: TextStyle(
+                fontSize: 8,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.8,
+                color: AppColors.corporateNavy,
+              ),
             ),
           ),
-          const SizedBox(width: 6),
-          Container(
-            width: 38, height: 38, padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFCBD5E1))),
-            child: const Icon(Icons.qr_code_2, size: 30, color: AppColors.corporateNavy),
+          const SizedBox(height: 2),
+          Expanded(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start, 
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Container(width: 48, height: 3.5, color: const Color(0xFF334155)), 
+                      Container(width: 32, height: 3, color: const Color(0xFF64748B)), 
+                      Container(width: 40, height: 2.5, color: const Color(0xFF94A3B8)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Container(
+                  width: 34, 
+                  height: 34, 
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFCBD5E1))),
+                  child: const Center(
+                    child: Icon(Icons.qr_code_2, size: 26, color: AppColors.corporateNavy),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -540,21 +643,63 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
     );
   }
 
-  Widget _buildPrimaryActionButton() {
-    return SizedBox(
-      height: 54,
-      child: ElevatedButton(
-        onPressed: _isPrinting ? null : _handlePrint,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.energeticOrange,
-          foregroundColor: Colors.white,
-          elevation: 4, shadowColor: const Color(0x66FF6B00),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+  Widget _buildActionButtons() {
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: _isPrinting ? null : _handlePrint,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.energeticOrange,
+              foregroundColor: Colors.white,
+              elevation: 3,
+              shadowColor: const Color(0x66FF6B00),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            child: _isPrinting
+                ? const Row(
+                    mainAxisAlignment: MainAxisAlignment.center, 
+                    children: [
+                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)), 
+                      SizedBox(width: 12), 
+                      Text('Yazıcıya Gönderiliyor...', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                    ],
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.center, 
+                    children: [
+                      const Icon(Icons.print, size: 22, color: Colors.white), 
+                      const SizedBox(width: 10), 
+                      Text('Termal Yazıcıya Gönder (${widget.printerName})', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Colors.white)),
+                    ],
+                  ),
+          ),
         ),
-        child: _isPrinting
-            ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)), SizedBox(width: 12), Text('Yazıcıya Gönderiliyor...', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))])
-            : Row(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.print, size: 22, color: Colors.white), const SizedBox(width: 10), Text('Yazdır (${widget.printerName})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white))]),
-      ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 48,
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _isPrinting ? null : _handlePdfPrint,
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 20, color: AppColors.corporateNavy),
+            label: const Text(
+              'PDF Olarak Önizle & Yazdır (40×58 mm)',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.corporateNavy,
+              ),
+            ),
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              backgroundColor: const Color(0xFFF8FAFC),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
