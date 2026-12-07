@@ -536,6 +536,64 @@ class _TorosCustomerDetailPageState
     );
   }
 
+  bool _isDeletingCustomer = false;
+
+  /// Yönetici: Toros servis müşterisini arşivler. Açık bakiye / açık iş emri varsa sunucu reddeder.
+  Future<void> _confirmDeleteCustomer(ServiceCustomer c) async {
+    final currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+    final hasBalance = c.balance.abs() >= 0.005;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        icon: Icon(
+          hasBalance ? Icons.lock_outline_rounded : Icons.person_remove_rounded,
+          color: hasBalance ? AppColors.warningAmber : AppColors.dangerRed,
+        ),
+        title: Text(hasBalance ? 'Müşteri silinemez' : 'Müşteriyi Sil'),
+        content: Text(
+          hasBalance
+              ? '"${c.fullName}" müşterisinin ${currency.format(c.balance)} açık cari bakiyesi var. '
+                    'Önce tahsilat/mahsup ile bakiyeyi kapatın.'
+              : '"${c.fullName}" arşivlenecek. Servis geçmişi ve araç kayıtları korunur, '
+                    'müşteri listelerde görünmez. Onaylıyor musunuz?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: Text(hasBalance ? 'Kapat' : 'Vazgeç'),
+          ),
+          if (!hasBalance)
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.dangerRed,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Evet, Sil'),
+            ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || _isDeletingCustomer) return;
+    setState(() => _isDeletingCustomer = true);
+    try {
+      await ref.read(torosRepositoryProvider).deleteServiceCustomer(c.id);
+      ref.invalidate(serviceCustomersProvider);
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, '"${c.fullName}" arşivlendi.');
+      Navigator.of(context).maybePop();
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          'Müşteri silinemedi: ${DioErrorHandler.getErrorMessage(e)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isDeletingCustomer = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final detailAsync =
@@ -558,8 +616,23 @@ class _TorosCustomerDetailPageState
                 : const SizedBox.shrink(),
             orElse: () => const SizedBox.shrink(),
           ),
+          if (canLinkOnPar)
+            detailAsync.maybeWhen(
+              data: (detail) => IconButton(
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: AppColors.dangerRed,
+                ),
+                tooltip: 'Müşteriyi Sil (Arşivle)',
+                onPressed: _isDeletingCustomer
+                    ? null
+                    : () => _confirmDeleteCustomer(detail.customer),
+              ),
+              orElse: () => const SizedBox.shrink(),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Yenile',
             onPressed: () => ref.invalidate(
               serviceCustomerDetailProvider(widget.serviceCustomerId),
             ),

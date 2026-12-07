@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../../core/services/erp_pdf_fonts.dart';
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
@@ -60,9 +61,10 @@ class _AiReportPageState extends ConsumerState<AiReportPage> {
     );
 
     try {
-      final pdf = pw.Document();
-      final fontRegular = await PdfGoogleFonts.robotoRegular();
-      final fontBold = await PdfGoogleFonts.robotoBold();
+      final erpFonts = await ErpPdfFonts.load();
+      final pdf = erpFonts.newDocument();
+      final fontRegular = erpFonts.regular;
+      final fontBold = erpFonts.bold;
 
       final List<pw.Widget> pdfContent = [];
       final lines = reportText.split('\n');

@@ -102,6 +102,10 @@ class BarcodeScannerSettings {
   /// Açık olduğunda kullanıcı Hızlı Satış (POS) ekranındaysa modal açmadan doğrudan sepete ekler.
   final bool posFastCheckoutMode;
 
+  /// Açık olduğunda kayıtsız barkod okutulunca "Yeni Barkod Aksiyon Modalı" sorulmadan
+  /// doğrudan Yeni Ürün Ekle (AddPartPage) açılır. Varsayılan: kapalı (modal sorar).
+  final bool unregisteredOpensAddPartDirectly;
+
   /// Opsiyonel USB Seri (Virtual COM) Port adı (örn. "COM3"); null ise yalnızca HID Klavye aktiftir.
   final String? serialPortName;
 
@@ -117,6 +121,7 @@ class BarcodeScannerSettings {
   const BarcodeScannerSettings({
     this.interKeyThresholdMs = HardwareBarcodeService.defaultScannerInterKeyMs,
     this.posFastCheckoutMode = true,
+    this.unregisteredOpensAddPartDirectly = false,
     this.serialPortName,
     this.serialBaudRate = 9600,
     this.serialConnected = false,
@@ -126,6 +131,7 @@ class BarcodeScannerSettings {
   BarcodeScannerSettings copyWith({
     int? interKeyThresholdMs,
     bool? posFastCheckoutMode,
+    bool? unregisteredOpensAddPartDirectly,
     String? serialPortName,
     bool clearSerialPort = false,
     int? serialBaudRate,
@@ -136,6 +142,8 @@ class BarcodeScannerSettings {
     return BarcodeScannerSettings(
       interKeyThresholdMs: interKeyThresholdMs ?? this.interKeyThresholdMs,
       posFastCheckoutMode: posFastCheckoutMode ?? this.posFastCheckoutMode,
+      unregisteredOpensAddPartDirectly: unregisteredOpensAddPartDirectly ??
+          this.unregisteredOpensAddPartDirectly,
       serialPortName:
           clearSerialPort ? null : (serialPortName ?? this.serialPortName),
       serialBaudRate: serialBaudRate ?? this.serialBaudRate,
@@ -151,6 +159,8 @@ class BarcodeScannerSettings {
       other is BarcodeScannerSettings &&
       other.interKeyThresholdMs == interKeyThresholdMs &&
       other.posFastCheckoutMode == posFastCheckoutMode &&
+      other.unregisteredOpensAddPartDirectly ==
+          unregisteredOpensAddPartDirectly &&
       other.serialPortName == serialPortName &&
       other.serialBaudRate == serialBaudRate &&
       other.serialConnected == serialConnected &&
@@ -160,6 +170,7 @@ class BarcodeScannerSettings {
   int get hashCode => Object.hash(
         interKeyThresholdMs,
         posFastCheckoutMode,
+        unregisteredOpensAddPartDirectly,
         serialPortName,
         serialBaudRate,
         serialConnected,
@@ -170,6 +181,7 @@ class BarcodeScannerSettings {
 class BarcodeScannerSettingsNotifier extends Notifier<BarcodeScannerSettings> {
   static const _kInterKeyMs = 'pref_scanner_inter_key_ms';
   static const _kPosFastMode = 'pref_scanner_pos_fast_checkout';
+  static const _kUnregisteredDirectAdd = 'pref_scanner_unregistered_direct_add';
   static const _kSerialPort = 'pref_scanner_serial_port';
   static const _kSerialBaud = 'pref_scanner_serial_baud';
 
@@ -186,6 +198,7 @@ class BarcodeScannerSettingsNotifier extends Notifier<BarcodeScannerSettings> {
         HardwareBarcodeService.defaultScannerInterKeyMs;
     final clampedMs = savedMs.clamp(100, 1000);
     final posFast = prefs.getBool(_kPosFastMode) ?? true;
+    final directAdd = prefs.getBool(_kUnregisteredDirectAdd) ?? false;
     final savedPort = prefs.getString(_kSerialPort)?.trim();
     final savedBaud = prefs.getInt(_kSerialBaud) ?? 9600;
 
@@ -193,6 +206,7 @@ class BarcodeScannerSettingsNotifier extends Notifier<BarcodeScannerSettings> {
     var loaded = BarcodeScannerSettings(
       interKeyThresholdMs: clampedMs,
       posFastCheckoutMode: posFast,
+      unregisteredOpensAddPartDirectly: directAdd,
       serialPortName:
           (savedPort != null && savedPort.isNotEmpty) ? savedPort : null,
       serialBaudRate: savedBaud,
@@ -228,6 +242,12 @@ class BarcodeScannerSettingsNotifier extends Notifier<BarcodeScannerSettings> {
     state = state.copyWith(posFastCheckoutMode: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kPosFastMode, enabled);
+  }
+
+  Future<void> setUnregisteredOpensAddPartDirectly(bool enabled) async {
+    state = state.copyWith(unregisteredOpensAddPartDirectly: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kUnregisteredDirectAdd, enabled);
   }
 
   Future<({bool ok, int win32Error, String errorMessage})> connectSerialPort(

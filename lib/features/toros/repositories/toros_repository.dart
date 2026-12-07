@@ -289,6 +289,35 @@ class TorosRepository {
   // 3. İŞ EMİRLERİ (WORK ORDERS) & TAHSİLAT
   // ===========================================================================
 
+  /// Kayıtlı aracın bilgilerini düzenler (PUT /api/toros/vehicles/{id}). Plaka değişmez.
+  Future<void> updateVehicle(
+    int vehicleId, {
+    String? brand,
+    String? model,
+    int? year,
+    String? vin,
+    String? engineCode,
+    String? fuelType,
+    String? color,
+    int? lastKm,
+    String? notes,
+  }) async {
+    await dioClient.put(
+      TorosApiRoutes.vehicleDetail(vehicleId),
+      data: {
+        'brand': ?brand,
+        'model': ?model,
+        'year': ?year,
+        'vin': ?vin,
+        'engine_code': ?engineCode,
+        'fuel_type': ?fuelType,
+        'color': ?color,
+        'last_km': ?lastKm,
+        'notes': ?notes,
+      },
+    );
+  }
+
   Future<List<WorkOrder>> getWorkOrders({
     String? status,
     int? mechanicId,
@@ -407,6 +436,57 @@ class TorosRepository {
       },
     );
     return WorkOrder.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// İş emri / servis geçmişi kaydının finansal olmayan alanlarını düzenler
+  /// (PUT /api/toros/work-orders/{id}). Kasa, stok ve kalemler değişmez.
+  /// Yalnız gönderilen anahtarlar güncellenir; boş metin alanı temizler.
+  Future<WorkOrder> updateWorkOrder(
+    int id, {
+    String? complaint,
+    String? diagnosis,
+    String? intakeNotes,
+    int? mileageIn,
+    String? priority,
+    String? deliveredByName,
+    String? deliveredByPhone,
+    String? guestCustomerName,
+    String? guestCustomerPhone,
+    DateTime? estimatedDeliveryAt,
+    bool clearEstimatedDelivery = false,
+    double? estimatedCost,
+    DateTime? createdAt,
+  }) async {
+    final data = <String, dynamic>{
+      'complaint': ?complaint,
+      'diagnosis': ?diagnosis,
+      'intake_notes': ?intakeNotes,
+      'mileage_in': ?mileageIn,
+      'priority': ?priority,
+      'delivered_by_name': ?deliveredByName,
+      'delivered_by_phone': ?deliveredByPhone,
+      'guest_customer_name': ?guestCustomerName,
+      'guest_customer_phone': ?guestCustomerPhone,
+      'estimated_cost': ?estimatedCost,
+      if (estimatedDeliveryAt != null)
+        'estimated_delivery_at': estimatedDeliveryAt.toUtc().toIso8601String()
+      else if (clearEstimatedDelivery)
+        'estimated_delivery_at': null,
+      if (createdAt != null) 'created_at': createdAt.toUtc().toIso8601String(),
+    };
+    final response = await dioClient.put(
+      TorosApiRoutes.workOrderDetail(id),
+      data: data,
+    );
+    return WorkOrder.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// İş emri / servis geçmişi kaydını siler (yalnız Yönetici). Tahsilatlı kayıtlar sunucuda reddedilir;
+  /// stoktan düşülmüş parçalar OnPar stoğuna iade edilir.
+  Future<Map<String, dynamic>> deleteWorkOrder(int id) async {
+    final response = await dioClient.delete(TorosApiRoutes.workOrderDetail(id));
+    final body = response.data;
+    return body is Map ? Map<String, dynamic>.from(body) : <String, dynamic>{};
   }
 
   Future<Map<String, dynamic>> recordWorkOrderPayment(

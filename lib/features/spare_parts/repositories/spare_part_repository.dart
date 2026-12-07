@@ -125,22 +125,36 @@ class SparePartRepository {
             options: Options(
               sendTimeout: timeout,
               receiveTimeout: timeout,
+              // 404 = "Kayıtsız Ürün" iş kuralıdır, hata değildir: DioException fırlatılmaz,
+              // böylece hata interceptor'ları (snackbar / prefix-fallback / retry) hiç tetiklenmez.
+              validateStatus: isBarcodeLookupStatusAccepted,
+              // Backend bu ucu hem /api/... hem /... olarak yayınlar; ikinci tur 404 denemesi
+              // 3 sn bütçesini tüketip sahte "zaman aşımı" üretiyordu.
+              extra: <String, dynamic>{'prefix_fallback_tried': true},
             ),
           )
           .timeout(timeout);
-      final data = (response.data is Map && response.data['data'] != null)
-          ? response.data['data']
-          : response.data;
-      if (data is Map) {
-        return SparePart.fromJson(Map<String, dynamic>.from(data));
-      }
-      return null;
+      return parseBarcodeLookupResponse(response.statusCode, response.data);
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
         return null;
       }
       rethrow;
     }
+  }
+
+  /// 2xx ve 404 "başarılı yanıt" sayılır (404 -> Kayıtsız Ürün).
+  static bool isBarcodeLookupStatusAccepted(int? status) =>
+      status != null && ((status >= 200 && status < 300) || status == 404);
+
+  /// Barkod sorgu yanıtını çözer: 404 veya boş gövde -> `null` (Kayıtsız Ürün).
+  static SparePart? parseBarcodeLookupResponse(int? statusCode, dynamic body) {
+    if (statusCode == 404) return null;
+    final data = (body is Map && body['data'] != null) ? body['data'] : body;
+    if (data is Map && (data['id'] != null || data['name'] != null)) {
+      return SparePart.fromJson(Map<String, dynamic>.from(data));
+    }
+    return null;
   }
 
   /// [GÖREV 1]: Kebab-Case ve /api/ Uyumlu Parça Listeleme (Parametre: search)

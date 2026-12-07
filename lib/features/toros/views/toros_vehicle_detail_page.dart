@@ -10,6 +10,8 @@ import '../providers/toros_provider.dart';
 import 'new_work_order_page.dart';
 import 'toros_customer_detail_page.dart';
 import 'work_order_detail_page.dart';
+import 'work_order_edit_actions.dart';
+import '../../spare_parts/providers/auth_provider.dart';
 
 /// Araç Plaka Servis Geçmişi & Karnesi
 class TorosVehicleDetailPage extends ConsumerWidget {
@@ -34,6 +36,8 @@ class TorosVehicleDetailPage extends ConsumerWidget {
       decimalDigits: 2,
     );
 
+    final isAdmin = ref.watch(authStateProvider)?.isAdmin ?? false;
+
     void refresh() {
       if (plate != null && plate!.trim().isNotEmpty) {
         ref.invalidate(torosVehicleHistoryByPlateProvider(plate!.trim()));
@@ -51,8 +55,20 @@ class TorosVehicleDetailPage extends ConsumerWidget {
               : 'Araç Servis Karnesi',
         ),
         actions: [
+          detailAsync.maybeWhen(
+            data: (detail) => IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Araç Bilgilerini Düzenle',
+              onPressed: () async {
+                await VehicleEditActions.edit(context, ref, detail.vehicle);
+                refresh();
+              },
+            ),
+            orElse: () => const SizedBox.shrink(),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Yenile',
             onPressed: refresh,
           ),
         ],
@@ -356,6 +372,61 @@ class TorosVehicleDetailPage extends ConsumerWidget {
                                           fontWeight: FontWeight.w800,
                                           fontSize: 15,
                                           color: AppColors.energeticOrange,
+                                        ),
+                                      ),
+                                      // Servis geçmişi kaydı: Düzenle / Sil
+                                      SizedBox(
+                                        width: 32,
+                                        height: 32,
+                                        child: PopupMenuButton<String>(
+                                          tooltip: 'Kaydı Düzenle / Sil',
+                                          padding: EdgeInsets.zero,
+                                          icon: Icon(
+                                            Icons.more_vert_rounded,
+                                            size: 18,
+                                            color: AppColors.textSecondary(
+                                              context,
+                                            ),
+                                          ),
+                                          onSelected: (v) async {
+                                            if (v == 'edit') {
+                                              await WorkOrderEditActions.edit(
+                                                context,
+                                                ref,
+                                                wo,
+                                                isAdmin: isAdmin,
+                                              );
+                                            } else if (v == 'delete') {
+                                              await WorkOrderEditActions.delete(
+                                                context,
+                                                ref,
+                                                wo,
+                                              );
+                                            }
+                                            refresh();
+                                          },
+                                          itemBuilder: (_) => [
+                                            PopupMenuItem(
+                                              value: 'edit',
+                                              enabled:
+                                                  wo.status != 'CANCELLED' &&
+                                                  (wo.status != 'CLOSED' ||
+                                                      isAdmin),
+                                              child: const Text(
+                                                'Kaydı Düzenle',
+                                              ),
+                                            ),
+                                            if (isAdmin)
+                                              const PopupMenuItem(
+                                                value: 'delete',
+                                                child: Text(
+                                                  'Kaydı Sil',
+                                                  style: TextStyle(
+                                                    color: AppColors.dangerRed,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                     ],

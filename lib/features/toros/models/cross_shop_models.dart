@@ -1,3 +1,4 @@
+import '../../../core/utils/turkish_text.dart';
 import 'package:flutter/foundation.dart';
 
 import 'work_order_model.dart';
@@ -37,7 +38,9 @@ class PlateSuggestion {
       plate: plate,
       displayPlate: json['display_plate']?.toString() ?? plate,
       source: json['source']?.toString() ?? 'ONPAR_SALE',
-      vehicleInfo: json['vehicle_info']?.toString(),
+      vehicleInfo: json['vehicle_info'] == null
+          ? null
+          : TurkishText.vehicleTitle(json['vehicle_info'].toString()),
       customerName: json['customer_name']?.toString(),
       lastSaleAt: json['last_sale_at'] != null
           ? DateTime.tryParse(json['last_sale_at'].toString())

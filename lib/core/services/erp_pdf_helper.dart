@@ -10,6 +10,7 @@ import '../../features/spare_parts/models/spare_part_model.dart';
 import '../network/dio_client.dart';
 import '../utils/snackbar_utils.dart';
 import '../widgets/erp_pdf_preview_page.dart';
+import 'erp_pdf_fonts.dart';
 
 /// On-Par & Toros Kurumsal ERP A4 PDF İndirme, Uygulama İçi Önizleme, Kaydetme & Yazdırma Servisi
 /// Çift Yazıcı Mimarisi (GÖREV 4):
@@ -130,10 +131,16 @@ class ErpPdfHelper {
     required bool includeBuyPrice,
     String? filterTitle,
   }) async {
-    final pdf = pw.Document();
-    final fontRegular = await PdfGoogleFonts.robotoRegular();
-    final fontBold = await PdfGoogleFonts.robotoBold();
-    final currency = NumberFormat.currency(locale: 'tr_TR', symbol: 'TL ');
+    // Paketlenmiş Roboto (assets/fonts): çevrimdışı, İ/ı/Ş/ş/Ğ/ğ/₺ kutucuk basmaz.
+    final fonts = await ErpPdfFonts.load();
+    final pdf = fonts.newDocument(title: 'On-Par Stok Listesi');
+    final fontRegular = fonts.regular;
+    final fontBold = fonts.bold;
+    final currency = NumberFormat.currency(
+      locale: 'tr_TR',
+      symbol: '₺',
+      decimalDigits: 2,
+    );
     final nowStr = DateFormat('dd.MM.yyyy HH:mm').format(DateTime.now());
 
     final headers = <String>[
@@ -142,9 +149,27 @@ class ErpPdfHelper {
       'Marka',
       'Raf',
       'Stok',
-      if (includeBuyPrice) 'Alış',
-      'Satış',
+      if (includeBuyPrice) 'Alış (₺)',
+      'Satış (₺)',
     ];
+
+    // Sabit genişlikli dar sütunlar: "Raf", "Stok", fiyat başlıkları ve 13 haneli barkodlar
+    // tek satıra sığar (eskiden "Ra\nf", "Sto\nk" diye kırılıyordu). Parça Adı kalan alanı alır.
+    final columnWidths = <int, pw.TableColumnWidth>{
+      0: const pw.FixedColumnWidth(96),
+      1: const pw.FlexColumnWidth(),
+      2: const pw.FixedColumnWidth(64),
+      3: const pw.FixedColumnWidth(44),
+      4: const pw.FixedColumnWidth(38),
+      if (includeBuyPrice) 5: const pw.FixedColumnWidth(66),
+      (includeBuyPrice ? 6 : 5): const pw.FixedColumnWidth(66),
+    };
+    final cellAlignments = <int, pw.Alignment>{
+      3: pw.Alignment.center,
+      4: pw.Alignment.centerRight,
+      if (includeBuyPrice) 5: pw.Alignment.centerRight,
+      (includeBuyPrice ? 6 : 5): pw.Alignment.centerRight,
+    };
 
     final rows = parts.map((p) {
       return <String>[
@@ -224,6 +249,17 @@ class ErpPdfHelper {
             ),
             cellStyle: pw.TextStyle(font: fontRegular, fontSize: 8),
             cellAlignment: pw.Alignment.centerLeft,
+            cellAlignments: cellAlignments,
+            headerAlignments: cellAlignments,
+            columnWidths: columnWidths,
+            cellPadding: const pw.EdgeInsets.symmetric(
+              horizontal: 4,
+              vertical: 3,
+            ),
+            headerPadding: const pw.EdgeInsets.symmetric(
+              horizontal: 4,
+              vertical: 4,
+            ),
             border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
             oddRowDecoration: const pw.BoxDecoration(color: PdfColors.grey100),
           ),

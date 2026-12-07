@@ -10,6 +10,12 @@ class ProductCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onQuickSale;
   final VoidCallback? onPrintLabel;
+
+  /// Parça kartını düzenle (EditPartPage).
+  final VoidCallback? onEdit;
+
+  /// Parçayı sil / arşivle (yalnız yönetici; onay diyaloğunu çağıran taraf açar).
+  final VoidCallback? onDelete;
   final bool showAdminPrice;
 
   const ProductCard({
@@ -18,6 +24,8 @@ class ProductCard extends StatelessWidget {
     this.onTap,
     this.onQuickSale,
     this.onPrintLabel,
+    this.onEdit,
+    this.onDelete,
     this.showAdminPrice = false,
   });
 
@@ -25,16 +33,18 @@ class ProductCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final currencyFormat = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
     final bool isOutOfStock = part.stockQuantity <= 0;
-    final bool isCritical = !isOutOfStock && part.stockQuantity <= part.criticalStockLevel;
-    final String brandText = (part.brand != null && part.brand!.trim().isNotEmpty)
+    final bool isCritical =
+        !isOutOfStock && part.stockQuantity <= part.criticalStockLevel;
+    final String brandText =
+        (part.brand != null && part.brand!.trim().isNotEmpty)
         ? part.brand!
         : 'Belirtilmemiş';
 
     final Color borderColor = isOutOfStock
         ? AppColors.dangerRed.withValues(alpha: 0.35)
         : (isCritical
-            ? AppColors.warningAmber.withValues(alpha: 0.38)
-            : AppColors.border(context));
+              ? AppColors.warningAmber.withValues(alpha: 0.38)
+              : AppColors.border(context));
 
     final Color statusColor = isOutOfStock
         ? AppColors.dangerRed
@@ -43,8 +53,8 @@ class ProductCard extends StatelessWidget {
     final String statusLabel = isOutOfStock
         ? 'Tükendi (0)'
         : (isCritical
-            ? 'Kritik (${part.stockQuantity} Adet)'
-            : 'Stok: ${part.stockQuantity} Adet');
+              ? 'Kritik (${part.stockQuantity} Adet)'
+              : 'Stok: ${part.stockQuantity} Adet');
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -80,11 +90,17 @@ class ProductCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.surfaceSubtle(context),
                       borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: AppColors.border(context), width: 1),
+                      border: Border.all(
+                        color: AppColors.border(context),
+                        width: 1,
+                      ),
                     ),
                     child: Text(
                       brandText,
@@ -144,15 +160,16 @@ class ProductCard extends StatelessWidget {
               ],
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Divider(height: 1, thickness: 1, color: AppColors.border(context)),
+                child: Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: AppColors.border(context),
+                ),
               ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  ErpStatusBadge(
-                    label: statusLabel,
-                    color: statusColor,
-                  ),
+                  ErpStatusBadge(label: statusLabel, color: statusColor),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -187,10 +204,13 @@ class ProductCard extends StatelessWidget {
                             onPressed: onPrintLabel,
                             style: OutlinedButton.styleFrom(
                               padding: EdgeInsets.zero,
-                              side: BorderSide(color: AppColors.border(context)),
+                              side: BorderSide(
+                                color: AppColors.border(context),
+                              ),
                               shape: RoundedRectangleBorder(
-                                borderRadius:
-                                    BorderRadius.circular(ErpTheme.buttonRadius),
+                                borderRadius: BorderRadius.circular(
+                                  ErpTheme.buttonRadius,
+                                ),
                               ),
                             ),
                             child: Icon(
@@ -211,12 +231,16 @@ class ProductCard extends StatelessWidget {
                             style: OutlinedButton.styleFrom(
                               padding: EdgeInsets.zero,
                               side: BorderSide(
-                                color: AppColors.energeticOrange.withValues(alpha: 0.45),
+                                color: AppColors.energeticOrange.withValues(
+                                  alpha: 0.45,
+                                ),
                               ),
-                              backgroundColor:
-                                  AppColors.energeticOrange.withValues(alpha: 0.08),
+                              backgroundColor: AppColors.energeticOrange
+                                  .withValues(alpha: 0.08),
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(ErpTheme.buttonRadius),
+                                borderRadius: BorderRadius.circular(
+                                  ErpTheme.buttonRadius,
+                                ),
                               ),
                             ),
                             child: const Icon(
@@ -224,6 +248,60 @@ class ProductCard extends StatelessWidget {
                               color: AppColors.energeticOrange,
                               size: 16,
                             ),
+                          ),
+                        ),
+                      ],
+                      if (onEdit != null || onDelete != null) ...[
+                        const SizedBox(width: 4),
+                        SizedBox(
+                          width: 32,
+                          height: 32,
+                          child: PopupMenuButton<String>(
+                            tooltip: 'Diğer İşlemler',
+                            padding: EdgeInsets.zero,
+                            icon: Icon(
+                              Icons.more_vert_rounded,
+                              size: 18,
+                              color: AppColors.textSecondary(context),
+                            ),
+                            onSelected: (v) {
+                              if (v == 'edit') onEdit?.call();
+                              if (v == 'delete') onDelete?.call();
+                            },
+                            itemBuilder: (_) => [
+                              if (onEdit != null)
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                    ),
+                                    title: Text('Düzenle'),
+                                  ),
+                                ),
+                              if (onDelete != null)
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 18,
+                                      color: AppColors.dangerRed,
+                                    ),
+                                    title: Text(
+                                      'Sil (Arşivle)',
+                                      style: TextStyle(
+                                        color: AppColors.dangerRed,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ],

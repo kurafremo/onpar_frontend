@@ -32,6 +32,8 @@ class ActiveBottomTabNotifier extends Notifier<int> {
   int build() => 0;
 
   void setTab(int index) {
+    // Sekme değişiminde önceki sayfadan kalan bildirim yeni sekmeyi örtmesin.
+    if (index != state) AppSnackBar.dismissStale();
     state = index;
   }
 }
@@ -47,9 +49,11 @@ enum BarcodeSheetContext { onPar, toros }
 /// **OnPar modu** (OnPar modülü / parça satış rolü):
 /// - [1] Satış Yap (Sepete Ekle)
 /// - [2] Stoğa Ekle -> EditPartPage, kaydettikten sonra PrintLabelBottomSheet otomatik açılır
-/// - [3] Sadece Etiket Bas (stok değişmez)
-/// - [4] Parça Kartı
-/// - [5] Toplu Etiket Kuyruğuna Ekle (mal kabul)
+/// - [3] Etiket Bas (stok değişmez, doğrudan PrintLabelBottomSheet)
+/// - [4] Parça Kartını Aç / Düzenle
+/// - [5] Toros İş Emrine Ekle (açık iş emri seç veya yeni iş emri aç)
+/// - [6] Toplu Etiket Kuyruğuna Ekle (mal kabul)
+/// - [Esc] Kapat
 ///
 /// **Toros modu** (Toros modülü / usta / iş emri ekranı):
 /// - [Enter] Bu Araca Ekle — WorkOrderDetailPage açıkken en üstte, tek tık
@@ -253,6 +257,18 @@ class _BarcodeActionBottomSheetState
     );
   }
 
+  bool get _canAccessToros => ref.read(authStateProvider)?.canAccessToros ?? false;
+
+  /// [5] Toros İş Emrine Ekle: açık iş emri ekranı biliniyorsa doğrudan o araca,
+  /// değilse açık iş emri seçici (içinde "Yeni İş Emri Aç" seçeneği de var).
+  void _addToTorosWorkOrderAction() {
+    if (widget.activeWorkOrderIdHint != null) {
+      _addToHintOrderAction();
+      return;
+    }
+    _openActiveWorkOrderPickerAction();
+  }
+
   // ---------------------------------------------------------------- Toros
   PartTransferLine? get _transferLine {
     final id = int.tryParse(widget.part.id ?? '');
@@ -369,7 +385,11 @@ class _BarcodeActionBottomSheetState
         _openPartCardAction();
         return KeyEventResult.handled;
       }
-      if (isDigit(5)) {
+      if (isDigit(5) && _canAccessToros) {
+        _addToTorosWorkOrderAction();
+        return KeyEventResult.handled;
+      }
+      if (isDigit(6)) {
         _addToLabelQueueAction();
         return KeyEventResult.handled;
       }
@@ -654,7 +674,7 @@ class _BarcodeActionBottomSheetState
       _buildActionCard(
         context,
         shortcutKey: '3',
-        title: 'Sadece Etiket Bas',
+        title: 'Etiket Bas',
         subtitle: 'Stok değişmeden TSPL termal raf etiketi basar',
         icon: Icons.print_rounded,
         accentColor: AppColors.accentBlue,
@@ -665,8 +685,8 @@ class _BarcodeActionBottomSheetState
       _buildActionCard(
         context,
         shortcutKey: '4',
-        title: 'Parça Kartı',
-        subtitle: 'Fiyat, raf konumu, OEM kodu ve stok hareketlerini görüntüle',
+        title: 'Parça Kartını Aç / Düzenle',
+        subtitle: 'Fiyat, raf konumu, OEM kodu ve stok hareketlerini görüntüle, düzenle',
         icon: Icons.edit_note_rounded,
         accentColor: AppColors.corporateNavy,
         enabled: true,
@@ -676,6 +696,21 @@ class _BarcodeActionBottomSheetState
       _buildActionCard(
         context,
         shortcutKey: '5',
+        title: 'Toros İş Emrine Ekle',
+        subtitle: !_canAccessToros
+            ? 'Bu kullanıcı rolünün Toros yetkisi yok'
+            : widget.activeWorkOrderIdHint != null
+                ? 'Açık iş emri ekranındaki araca 1 adet ekler (#${widget.activeWorkOrderIdHint})'
+                : 'Açık iş emri seç veya yeni iş emri aç; parça OnPar stoğundan iç transferle düşer',
+        icon: Icons.car_repair_rounded,
+        accentColor: AppColors.accentBlue,
+        enabled: _canAccessToros,
+        onTap: _addToTorosWorkOrderAction,
+      ),
+      const SizedBox(height: 10),
+      _buildActionCard(
+        context,
+        shortcutKey: '6',
         title: 'Toplu Etiket Kuyruğuna Ekle',
         subtitle: 'Mal kabulde birden çok parçayı biriktir, hepsini sırayla bas',
         icon: Icons.queue_rounded,

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../../core/services/erp_pdf_fonts.dart';
 import 'package:printing/printing.dart';
 
 import '../models/sale_record_model.dart';
@@ -17,6 +17,7 @@ import '../../../core/services/csv_export_service.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/plate_utils.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/erp_date_picker.dart';
 import '../../../core/widgets/erp_pdf_preview_page.dart';
 import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
@@ -41,8 +42,8 @@ class LedgerPlateFilterNotifier extends Notifier<String> {
 
 final ledgerPlateFilterProvider =
     NotifierProvider<LedgerPlateFilterNotifier, String>(
-  LedgerPlateFilterNotifier.new,
-);
+      LedgerPlateFilterNotifier.new,
+    );
 
 final dailyLedgerSalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((
   ref,
@@ -176,79 +177,32 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     final cleanMax = DateTime(now.year, now.month, now.day);
     final cleanMin = DateTime(2020, 1, 1);
 
-    DateTime selectedTmpDate = cleanCurrent.isAfter(cleanMax)
+    final DateTime selectedTmpDate = cleanCurrent.isAfter(cleanMax)
         ? cleanMax
         : cleanCurrent;
 
-    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-      showDatePicker(
-        context: context,
-        initialDate: selectedTmpDate,
-        firstDate: cleanMin,
-        lastDate: cleanMax,
-      ).then((picked) {
-        if (picked != null && mounted) {
-          ref.read(ledgerDateProvider.notifier).setDate(picked);
-        }
-      });
-      return;
-    }
+    // Tüm platformlarda aynı Türkçe, Apple tarzı takvim (ErpDatePicker).
+    ErpDatePicker.pickDate(
+      context,
+      title: 'Satış Defteri Günü',
+      initialDate: selectedTmpDate,
+      firstDate: cleanMin,
+      lastDate: cleanMax,
+      presets: ErpDatePreset.past(),
+    ).then((picked) {
+      if (picked != null && mounted) {
+        ref.read(ledgerDateProvider.notifier).setDate(picked);
+      }
+    });
+  }
 
-    showCupertinoModalPopup(
-      context: context,
-      builder: (BuildContext modalContext) => Container(
-        height: 300,
-        color: AppColors.surface(context),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  CupertinoButton(
-                    child: const Text(
-                      'İptal',
-                      style: TextStyle(
-                        color: AppColors.dangerRed,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    onPressed: () => Navigator.pop(modalContext),
-                  ),
-                  CupertinoButton(
-                    child: const Text(
-                      'Tamam',
-                      style: TextStyle(
-                        color: AppColors.accentBlue,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    onPressed: () {
-                      ref
-                          .read(ledgerDateProvider.notifier)
-                          .setDate(selectedTmpDate);
-                      Navigator.pop(modalContext);
-                    },
-                  ),
-                ],
-              ),
-              Expanded(
-                child: CupertinoDatePicker(
-                  mode: CupertinoDatePickerMode.date,
-                  initialDateTime: selectedTmpDate,
-                  minimumDate: cleanMin,
-                  maximumDate: cleanMax,
-                  onDateTimeChanged: (DateTime newDate) {
-                    selectedTmpDate = newDate;
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  /// Önceki / sonraki güne hızlı geçiş (yalnız yönetici; bugünden ileri gidilmez).
+  void _shiftLedgerDay(WidgetRef ref, int delta) {
+    final current = ErpDatePicker.dateOnly(ref.read(ledgerDateProvider));
+    final target = current.add(Duration(days: delta));
+    final today = ErpDatePicker.dateOnly(DateTime.now());
+    if (target.isAfter(today) || target.isBefore(DateTime(2020, 1, 1))) return;
+    ref.read(ledgerDateProvider.notifier).setDate(target);
   }
 
   void _deleteSaleRecord(SaleRecord sale) {
@@ -440,7 +394,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                         onPressed: isSaving
                             ? null
                             : () async {
-                                final newQty = int.tryParse(qtyCtrl.text.trim());
+                                final newQty = int.tryParse(
+                                  qtyCtrl.text.trim(),
+                                );
                                 final newPrice = double.tryParse(
                                   priceCtrl.text.replaceAll(',', '.').trim(),
                                 );
@@ -562,9 +518,10 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     );
 
     try {
-      final pdf = pw.Document();
-      final fontRegular = await PdfGoogleFonts.robotoRegular();
-      final fontBold = await PdfGoogleFonts.robotoBold();
+      final erpFonts = await ErpPdfFonts.load();
+      final pdf = erpFonts.newDocument();
+      final fontRegular = erpFonts.regular;
+      final fontBold = erpFonts.bold;
       final dateName = DateFormat('dd MMMM yyyy', 'tr_TR').format(selectedDate);
 
       final tableData = <List<String>>[
@@ -572,8 +529,8 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
           'Saat',
           'Ürün / Marka',
           'Adet',
-          'BirimFiyat',
-          'Toplam',
+          'Birim (₺)',
+          'Toplam (₺)',
           'Müşteri / Plaka',
         ],
       ];
@@ -684,12 +641,12 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                   color: PdfColors.grey100,
                 ),
                 columnWidths: {
-                  0: const pw.FlexColumnWidth(1),
-                  1: const pw.FlexColumnWidth(3),
-                  2: const pw.FlexColumnWidth(1),
-                  3: const pw.FlexColumnWidth(1.5),
-                  4: const pw.FlexColumnWidth(1.5),
-                  5: const pw.FlexColumnWidth(2.5),
+                  0: const pw.FixedColumnWidth(38),
+                  1: const pw.FlexColumnWidth(),
+                  2: const pw.FixedColumnWidth(34),
+                  3: const pw.FixedColumnWidth(68),
+                  4: const pw.FixedColumnWidth(72),
+                  5: const pw.FixedColumnWidth(118),
                 },
               ),
             ];
@@ -701,12 +658,14 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
       final safeDateStr = DateFormat('dd_MM_yyyy').format(selectedDate);
       final fileName = 'OnPar_Satis_Defteri_$safeDateStr.pdf';
 
-      if (isShare && !(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+      if (isShare &&
+          !(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
         await Printing.sharePdf(bytes: bytes, filename: fileName);
       } else if (mounted) {
         await ErpPdfPreviewPage.show(
           context,
-          title: 'On-Par Günlük Satış Defteri (${DateFormat('dd.MM.yyyy').format(selectedDate)})',
+          title:
+              'On-Par Günlük Satış Defteri (${DateFormat('dd.MM.yyyy').format(selectedDate)})',
           fileName: fileName,
           pdfBytes: bytes,
         );
@@ -736,22 +695,17 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
 
     if (clicked.isTorosVirman && clicked.workOrderId != null) {
       groupedRecords = daySales
-          .where(
-            (s) => s.isTorosVirman && s.workOrderId == clicked.workOrderId,
-          )
+          .where((s) => s.isTorosVirman && s.workOrderId == clicked.workOrderId)
           .toList();
       if (groupedRecords.isEmpty) groupedRecords = [clicked];
-      receiptNo =
-          clicked.workOrderNumber ?? 'TOROS-WO-${clicked.workOrderId}';
+      receiptNo = clicked.workOrderNumber ?? 'TOROS-WO-${clicked.workOrderId}';
     }
 
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => ReceiptDetailPage(
-          receiptId: receiptNo,
-          records: groupedRecords,
-        ),
+        builder: (_) =>
+            ReceiptDetailPage(receiptId: receiptNo, records: groupedRecords),
       ),
     );
   }
@@ -823,8 +777,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                           return [
                             s.id ?? '',
                             s.createdAt != null
-                                ? DateFormat('dd.MM.yyyy HH:mm')
-                                    .format(s.createdAt!.toLocal())
+                                ? DateFormat(
+                                    'dd.MM.yyyy HH:mm',
+                                  ).format(s.createdAt!.toLocal())
                                 : '',
                             s.partName ?? '',
                             s.quantity,
@@ -891,34 +846,25 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
               runSpacing: 10,
               children: [
                 _buildPlateFilterField(context, isAdmin),
-                OutlinedButton.icon(
-                  onPressed: () => _selectDateCupertino(context, ref, isAdmin),
-                  icon: const Icon(
-                    Icons.calendar_today_outlined,
-                    size: 16,
-                    color: AppColors.energeticOrange,
-                  ),
-                  label: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        (isAdmin && ref.watch(ledgerPlateFilterProvider).isNotEmpty)
-                            ? 'Tüm tarihler (plaka)'
-                            : formattedDate,
-                        style: ErpTheme.tabular(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          color: AppColors.textPrimary(context),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 16,
-                        color: AppColors.textTertiary(context),
-                      ),
-                    ],
-                  ),
+                Builder(
+                  builder: (_) {
+                    final plateMode =
+                        isAdmin && ref.watch(ledgerPlateFilterProvider).isNotEmpty;
+                    final isToday =
+                        ErpDatePicker.dateOnly(selectedDate) ==
+                        ErpDatePicker.dateOnly(DateTime.now());
+                    return ErpDateCard(
+                      date: selectedDate,
+                      overrideTitle: plateMode ? 'Tüm tarihler (plaka)' : null,
+                      onTap: () => _selectDateCupertino(context, ref, isAdmin),
+                      onPrevious: isAdmin && !plateMode
+                          ? () => _shiftLedgerDay(ref, -1)
+                          : null,
+                      onNext: isAdmin && !plateMode && !isToday
+                          ? () => _shiftLedgerDay(ref, 1)
+                          : null,
+                    );
+                  },
                 ),
                 salesAsync.maybeWhen(
                   data: (sales) {
@@ -988,7 +934,8 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                   return StateFeedbackWidget.empty(
                     icon: Icons.receipt_long_outlined,
                     title: 'Satış Kaydı Yok',
-                    message: '$formattedDate tarihine ait satış kaydı bulunmuyor.',
+                    message:
+                        '$formattedDate tarihine ait satış kaydı bulunmuyor.',
                   );
                 }
 
@@ -1008,10 +955,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                           label: 'Satılan Parça / İş Emri',
                           flex: 4,
                         ),
-                        const ErpTableColumn(
-                          label: 'Müşteri / Firma',
-                          flex: 3,
-                        ),
+                        const ErpTableColumn(label: 'Müşteri / Firma', flex: 3),
                         const ErpTableColumn(label: 'Plaka', fixedWidth: 132),
                         const ErpTableColumn(
                           label: 'Ödeme / Tür',
@@ -1104,10 +1048,10 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                               sale.buyerName?.isNotEmpty == true
                                   ? sale.buyerName!
                                   : (sale.companyName?.isNotEmpty == true
-                                      ? sale.companyName!
-                                      : (sale.isTorosVirman
-                                          ? 'Toros Oto Servis'
-                                          : 'Peşin Müşteri')),
+                                        ? sale.companyName!
+                                        : (sale.isTorosVirman
+                                              ? 'Toros Oto Servis'
+                                              : 'Peşin Müşteri')),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1257,8 +1201,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: InkWell(
-                        borderRadius:
-                            BorderRadius.circular(ErpTheme.cardRadius),
+                        borderRadius: BorderRadius.circular(
+                          ErpTheme.cardRadius,
+                        ),
                         onTap: () => _openSaleReceiptDetail(sale, sales),
                         child: Padding(
                           padding: const EdgeInsets.all(12),
@@ -1324,8 +1269,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                         size: 17,
                                       ),
                                       visualDensity: VisualDensity.compact,
-                                      onPressed: () =>
-                                          _showEditSaleModal(sale),
+                                      onPressed: () => _showEditSaleModal(sale),
                                     ),
                                     IconButton(
                                       icon: const Icon(
@@ -1334,8 +1278,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                         color: AppColors.dangerRed,
                                       ),
                                       visualDensity: VisualDensity.compact,
-                                      onPressed: () =>
-                                          _deleteSaleRecord(sale),
+                                      onPressed: () => _deleteSaleRecord(sale),
                                     ),
                                   ],
                                 ],
@@ -1360,8 +1303,8 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                       sale.buyerName?.isNotEmpty == true
                                           ? sale.buyerName!
                                           : (sale.isTorosVirman
-                                              ? 'Toros Oto Servis'
-                                              : 'Peşin Müşteri'),
+                                                ? 'Toros Oto Servis'
+                                                : 'Peşin Müşteri'),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

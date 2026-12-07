@@ -13,7 +13,9 @@ import '../../features/spare_parts/providers/spare_part_provider.dart';
 import '../../features/spare_parts/repositories/spare_part_repository.dart';
 import '../../features/spare_parts/views/add_part_page.dart';
 import '../../features/spare_parts/views/edit_part_page.dart';
+import '../../features/toros/models/cross_shop_models.dart';
 import '../../features/toros/models/work_order_model.dart';
+import '../../features/toros/views/new_work_order_page.dart';
 import '../../features/toros/providers/toros_provider.dart';
 import '../../features/toros/views/work_order_detail_page.dart';
 import '../constants/app_colors.dart';
@@ -1115,6 +1117,37 @@ class _QuickTransferToWorkOrderDialogState
     }
   }
 
+  /// Seçili parçayla (stokta kayıtlıysa) yeni iş emri açar; parça iç transferle eklenir.
+  void _openNewWorkOrderInstead() {
+    final partId = int.tryParse(widget.matchedPart?.id ?? '');
+    final qty =
+        (double.tryParse(_qtyController.text.replaceAll(',', '.')) ?? 1).round();
+    final unitPrice =
+        double.tryParse(_priceController.text.replaceAll(',', '.')) ??
+            (widget.matchedPart?.sellPrice ?? 0);
+    final desc = _descController.text.trim();
+    Navigator.pop(context);
+    rootNavigatorKey.currentState?.push(
+      MaterialPageRoute(
+        builder: (_) => NewWorkOrderPage(
+          initialParts: partId == null
+              ? const []
+              : [
+                  PartTransferLine(
+                    sparePartId: partId,
+                    quantity: qty <= 0 ? 1 : qty,
+                    unitPrice: unitPrice,
+                    description: desc.isEmpty ? null : desc,
+                  ),
+                ],
+          initialComplaint: partId == null
+              ? 'Parça talebi — kayıtsız barkod/OEM: ${widget.scannedCode}'
+              : null,
+        ),
+      ),
+    );
+  }
+
   Future<void> _submitTransfer() async {
     if (_selectedOrderId == null || _isSubmitting) return;
     final qty = double.tryParse(_qtyController.text.replaceAll(',', '.')) ?? 0;
@@ -1423,6 +1456,12 @@ class _QuickTransferToWorkOrderDialogState
         TextButton(
           onPressed: _isSubmitting ? null : () => Navigator.pop(context),
           child: const Text('Vazgeç'),
+        ),
+        // Açık iş emri yoksa / araç yeni geldiyse: Yeni İş Emri Aç & parçayı ekle
+        OutlinedButton.icon(
+          onPressed: _isSubmitting ? null : _openNewWorkOrderInstead,
+          icon: const Icon(Icons.post_add_rounded, size: 17),
+          label: const Text('Yeni İş Emri Aç'),
         ),
         if (!_isLoadingOrders && orders.isNotEmpty)
           ElevatedButton.icon(

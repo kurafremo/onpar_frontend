@@ -120,6 +120,7 @@ class ActiveModuleNotifier extends Notifier<ActiveErpModule> {
       state = user.isMechanic ? ActiveErpModule.toros : ActiveErpModule.onPar;
       return;
     }
+    if (module != state) AppSnackBar.dismissStale();
     state = module;
   }
 

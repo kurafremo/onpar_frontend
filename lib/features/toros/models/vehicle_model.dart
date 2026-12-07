@@ -1,3 +1,4 @@
+import '../../../core/utils/turkish_text.dart';
 import 'service_customer_model.dart';
 import 'work_order_model.dart';
 
@@ -113,8 +114,8 @@ class Vehicle {
       id: json['id'] as int? ?? 0,
       plateNumber:
           (json['plate'] as String?) ?? (json['plate_number'] as String?) ?? '',
-      brand: json['brand'] as String? ?? '',
-      model: json['model'] as String? ?? '',
+      brand: TurkishText.vehicleTitle(json['brand'] as String?),
+      model: TurkishText.vehicleTitle(json['model'] as String?),
       modelYear: (json['year'] as int?) ?? (json['model_year'] as int?),
       vinNumber: (json['vin'] as String?) ?? (json['vin_number'] as String?),
       engineCode: json['engine_code'] as String?,

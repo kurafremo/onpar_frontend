@@ -52,6 +52,9 @@ void main() async {
   runApp(const ProviderScope(child: OnParApp()));
 }
 
+/// Sayfa geçişlerinde bayat bildirimi (toast) temizler.
+final AppSnackBarRouteObserver _snackBarRouteObserver = AppSnackBarRouteObserver();
+
 class OnParApp extends ConsumerWidget {
   const OnParApp({super.key});
 
@@ -65,6 +68,7 @@ class OnParApp extends ConsumerWidget {
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
       scaffoldMessengerKey: rootScaffoldMessengerKey,
+      navigatorObservers: [_snackBarRouteObserver],
       title: 'On-Par & Toros Otomotiv ERP',
       debugShowCheckedModeBanner: false,
       theme: ErpTheme.lightTheme,

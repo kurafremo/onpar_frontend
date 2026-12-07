@@ -20,6 +20,8 @@ import '../models/work_order_model.dart';
 import '../providers/toros_provider.dart';
 import 'toros_customer_detail_page.dart';
 import 'toros_vehicle_detail_page.dart';
+import 'work_order_edit_actions.dart';
+import '../../spare_parts/providers/auth_provider.dart';
 
 /// Faz 5: Toros İş Emri Yönetim Ekranı (WorkOrderDetailPage)
 /// - GÖREV 1: Durum Stepper & Dropdown (PUT /api/toros/work-orders/{id}/status), Parça & İşçilik Ekleme, ListView ve Formatlı (₺) total_cost
@@ -38,6 +40,12 @@ class WorkOrderDetailPage extends ConsumerStatefulWidget {
 class _WorkOrderDetailPageState extends ConsumerState<WorkOrderDetailPage> {
   bool _isGeneratingPdf = false;
   bool _isUpdatingStatus = false;
+
+  /// Durum açılır listesini sunucudaki gerçek duruma sıfırlamak için (onay iptal edilirse eski değer görünsün).
+  int _statusFieldEpoch = 0;
+
+  /// Kalem ekleme/silme sırasında çift tıklama ile ÇİFT kalem / çift stok düşümü olmasın.
+  bool _itemMutationBusy = false;
   VoidCallback? _unregisterBarcodeHandler;
 
   final NumberFormat _currencyFormat = NumberFormat.currency(
@@ -130,6 +138,43 @@ class _WorkOrderDetailPageState extends ConsumerState<WorkOrderDetailPage> {
     String? diagnosis,
   }) async {
     if (newStatus == order.status && diagnosis == null) return;
+    // Çift tıklama / eşzamanlı durum değişikliği koruması
+    if (_isUpdatingStatus) return;
+
+    // Yanlışlıkla "Teslim Edildi" yapılan kaydı geri alma: kullanıcıya kasa/stok güvencesini açıkla.
+    if (order.status == 'CLOSED' && newStatus != 'CLOSED') {
+      final confirmReopen = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          icon: const Icon(
+            Icons.undo_rounded,
+            color: AppColors.warningAmber,
+            size: 30,
+          ),
+          title: const Text('Teslim Durumunu Geri Al'),
+          content: Text(
+            'İş emri "${_statusLabelTr(newStatus)}" durumuna geri alınacak.\n\n'
+            'Alınmış tahsilatlar, kasa hareketleri, OnPar stok düşümleri ve satış defteri kayıtları '
+            'KORUNUR; tekrar "Teslim Edildi" yapıldığında hiçbiri ikinci kez yazılmaz.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Vazgeç'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.warningAmber,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Geri Al'),
+            ),
+          ],
+        ),
+      );
+      if (confirmReopen != true || !mounted) return;
+    }
 
     if (newStatus == 'CLOSED' || newStatus == 'CANCELLED') {
       final confirm = await showDialog<bool>(
@@ -439,6 +484,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                           return;
                         }
 
+                        if (_itemMutationBusy) return;
+                        _itemMutationBusy = true;
                         Navigator.pop(ctx);
                         try {
                           await ref
@@ -466,6 +513,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                               'Parça eklenemedi: ${DioErrorHandler.getErrorMessage(e)}',
                             );
                           }
+                        } finally {
+                          _itemMutationBusy = false;
                         }
                       },
                       icon: const Icon(
@@ -585,6 +634,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                 return;
               }
 
+              if (_itemMutationBusy) return;
+              _itemMutationBusy = true;
               Navigator.pop(ctx);
               try {
                 await ref.read(torosRepositoryProvider).addWorkOrderItem(
@@ -606,6 +657,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                     'İşçilik eklenemedi: ${DioErrorHandler.getErrorMessage(e)}',
                   );
                 }
+              } finally {
+                _itemMutationBusy = false;
               }
             },
             child: const Text('Ekle'),
@@ -1417,6 +1470,65 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
             ),
             orElse: () => const SizedBox.shrink(),
           ),
+          orderAsync.maybeWhen(
+            data: (order) {
+              final isAdmin = ref.watch(authStateProvider)?.isAdmin ?? false;
+              return PopupMenuButton<String>(
+                tooltip: 'Düzenle / Sil',
+                icon: const Icon(Icons.more_vert_rounded),
+                onSelected: (v) async {
+                  if (v == 'edit') {
+                    await WorkOrderEditActions.edit(
+                      context,
+                      ref,
+                      order,
+                      isAdmin: isAdmin,
+                    );
+                  } else if (v == 'delete') {
+                    final deleted = await WorkOrderEditActions.delete(
+                      context,
+                      ref,
+                      order,
+                    );
+                    if (deleted && context.mounted) {
+                      Navigator.of(context).maybePop();
+                    }
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'edit',
+                    enabled: order.status != 'CANCELLED' &&
+                        (order.status != 'CLOSED' || isAdmin),
+                    child: const ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.edit_outlined, size: 18),
+                      title: Text('Kaydı Düzenle'),
+                    ),
+                  ),
+                  if (isAdmin)
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                          color: AppColors.dangerRed,
+                        ),
+                        title: Text(
+                          'İş Emrini Sil',
+                          style: TextStyle(color: AppColors.dangerRed),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+            orElse: () => const SizedBox.shrink(),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Yenile',
@@ -1748,6 +1860,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
 
                       // Şık Durum Dropdown Seçici
                       DropdownButtonFormField<String>(
+                        key: ValueKey('wo-status-${order.status}-$_statusFieldEpoch'),
                         initialValue: _lifecycleSteps.any(
                           (s) => s['key'] == order.status,
                         )
@@ -1786,7 +1899,12 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                             ? null
                             : (newVal) {
                                 if (newVal != null) {
-                                  _handleChangeStatus(order, newVal);
+                                  _handleChangeStatus(order, newVal)
+                                      .whenComplete(() {
+                                    if (mounted) {
+                                      setState(() => _statusFieldEpoch++);
+                                    }
+                                  });
                                 }
                               },
                       ),
@@ -1977,6 +2095,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                       ),
                                     );
                                     if (confirm != true) return;
+                                    if (_itemMutationBusy) return;
+                                    _itemMutationBusy = true;
                                     try {
                                       await ref
                                           .read(torosRepositoryProvider)
@@ -2003,6 +2123,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                           'Silinemedi: ${DioErrorHandler.getErrorMessage(e)}',
                                         );
                                       }
+                                    } finally {
+                                      _itemMutationBusy = false;
                                     }
                                   },
                                 ),

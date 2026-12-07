@@ -92,7 +92,9 @@ class _PosPlatePanelState extends ConsumerState<PosPlatePanel> {
     if (!mounted) return;
     setState(() => _checking = true);
     try {
-      final res = await ref.read(torosRepositoryProvider).getActiveByPlate(norm);
+      final res = await ref
+          .read(torosRepositoryProvider)
+          .getActiveByPlate(norm);
       if (!mounted || _lastCheckedPlate != norm) return;
       _setActive(res != null && res.hasActiveWorkOrder ? res : null);
     } finally {
@@ -112,13 +114,64 @@ class _PosPlatePanelState extends ConsumerState<PosPlatePanel> {
     }
   }
 
+  /// Son başarılı öneri listesi. Yazarken her tuşta öneri katmanının (Overlay) kapanıp
+  /// yeniden açılması Windows erişilebilirlik ağacında (`ui::AXTree` error 1073) düğüm
+  /// yarışına yol açıyordu; geçersizleşen istekte boş liste yerine bu liste döner.
+  Iterable<PlateSuggestion> _lastSuggestions = const [];
+  String _lastSuggestQuery = '';
+
   Future<Iterable<PlateSuggestion>> _fetchSuggestions(String text) async {
     final q = PlateUtils.normalize(text);
-    if (q.length < 2) return const [];
+    if (q.length < 2) {
+      _lastSuggestions = const [];
+      _lastSuggestQuery = q;
+      return const [];
+    }
+    if (q == _lastSuggestQuery) return _lastSuggestions;
     final seq = ++_suggestSeq;
     await Future<void>.delayed(const Duration(milliseconds: 250));
-    if (seq != _suggestSeq) return const [];
-    return ref.read(sparePartRepositoryProvider).getPlateSuggestions(q);
+    if (seq != _suggestSeq || !mounted) return _lastSuggestions;
+    try {
+      final res = await ref
+          .read(sparePartRepositoryProvider)
+          .getPlateSuggestions(q);
+      if (seq != _suggestSeq) return _lastSuggestions;
+      _lastSuggestions = res.toList(growable: false);
+      _lastSuggestQuery = q;
+      return _lastSuggestions;
+    } catch (_) {
+      return _lastSuggestions;
+    }
+  }
+
+  /// Sabit boyutlu sonek alanı: spinner / temizle butonu / boşluk arasında geçişte
+  /// InputDecorator'ün semantics yapısı değişmez (null <-> widget geçişi yok).
+  Widget _buildSuffix(TextEditingController controller) {
+    Widget child;
+    if (_checking) {
+      child = const ExcludeSemantics(
+        child: Padding(
+          padding: EdgeInsets.all(12),
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    } else if (controller.text.isEmpty) {
+      child = const SizedBox.shrink();
+    } else {
+      child = Semantics(
+        button: true,
+        label: 'Plakayı temizle',
+        child: IconButton(
+          icon: const Icon(Icons.clear_rounded, size: 18),
+          onPressed: controller.clear,
+        ),
+      );
+    }
+    return SizedBox(width: 44, height: 44, child: Center(child: child));
   }
 
   @override
@@ -158,22 +211,7 @@ class _PosPlatePanelState extends ConsumerState<PosPlatePanel> {
                 labelText: 'ARAÇ PLAKASI (opsiyonel)',
                 hintText: '34 ABC 123',
                 prefixIcon: const Icon(Icons.directions_car_filled_rounded),
-                suffixIcon: _checking
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : (controller.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Plakayı temizle',
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                            onPressed: controller.clear,
-                          )),
+                suffixIcon: _buildSuffix(controller),
               ),
             );
           },
@@ -184,7 +222,10 @@ class _PosPlatePanelState extends ConsumerState<PosPlatePanel> {
                 elevation: 6,
                 borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 260, maxWidth: 440),
+                  constraints: const BoxConstraints(
+                    maxHeight: 260,
+                    maxWidth: 440,
+                  ),
                   child: ListView(
                     padding: EdgeInsets.zero,
                     shrinkWrap: true,
@@ -212,9 +253,12 @@ class _PosPlatePanelState extends ConsumerState<PosPlatePanel> {
                           ),
                           subtitle: Text(
                             [
-                              if (s.vehicleInfo?.isNotEmpty ?? false) s.vehicleInfo!,
-                              if (s.customerName?.isNotEmpty ?? false) s.customerName!,
-                              if (s.saleCount > 0) '${s.saleCount} OnPar satışı',
+                              if (s.vehicleInfo?.isNotEmpty ?? false)
+                                s.vehicleInfo!,
+                              if (s.customerName?.isNotEmpty ?? false)
+                                s.customerName!,
+                              if (s.saleCount > 0)
+                                '${s.saleCount} OnPar satışı',
                             ].join(' • '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -237,57 +281,62 @@ class _PosPlatePanelState extends ConsumerState<PosPlatePanel> {
         ),
         if (order != null) ...[
           const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-            decoration: BoxDecoration(
-              color: AppColors.energeticOrange.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
-              border: Border.all(
-                color: AppColors.energeticOrange.withValues(alpha: 0.55),
-              ),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.build_circle_rounded,
-                  color: AppColors.energeticOrange,
-                  size: 20,
+          // Banner tek bir semantics düğümü (metin + anahtar) olarak eklenir/kalkar;
+          // alt düğümlerin ayrı ayrı yeniden ebeveynlenmesi AXTree hatası üretiyordu.
+          MergeSemantics(
+            key: ValueKey('toros-active-order-${order.id}'),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+              decoration: BoxDecoration(
+                color: AppColors.energeticOrange.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+                border: Border.all(
+                  color: AppColors.energeticOrange.withValues(alpha: 0.55),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Toros\'ta açık iş emri: #${order.orderNumber}'
-                    '${order.vehicleInfo?.isNotEmpty == true ? ' • ${order.vehicleInfo}' : ''}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary(context),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.build_circle_rounded,
+                    color: AppColors.energeticOrange,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Toros\'ta açık iş emri: #${order.orderNumber}'
+                      '${order.vehicleInfo?.isNotEmpty == true ? ' • ${order.vehicleInfo}' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(context),
+                      ),
                     ),
                   ),
-                ),
-                if (widget.allowInternalTransfer)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Toros İş Emrine de İşle\n(İç Transfer)',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary(context),
+                  if (widget.allowInternalTransfer)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Toros İş Emrine de İşle\n(İç Transfer)',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary(context),
+                          ),
                         ),
-                      ),
-                      Switch(
-                        value: widget.internalTransfer,
-                        activeThumbColor: AppColors.energeticOrange,
-                        onChanged: widget.onInternalTransferChanged,
-                      ),
-                    ],
-                  ),
-              ],
+                        Switch(
+                          value: widget.internalTransfer,
+                          activeThumbColor: AppColors.energeticOrange,
+                          onChanged: widget.onInternalTransferChanged,
+                        ),
+                      ],
+                    ),
+                ],
+              ),
             ),
           ),
         ],

@@ -21,6 +21,9 @@ class PriceApprovalsPage extends ConsumerStatefulWidget {
 class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
   bool isRunning = false;
 
+  /// Onay/Ret çift tıklamasında aynı teklif iki kez işlenmesin (çift fiyat güncellemesi).
+  bool _actionBusy = false;
+
   Future<void> _handleTriggerAgent() async {
     if (isRunning) return;
     setState(() => isRunning = true);
@@ -137,6 +140,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
             ),
             ElevatedButton(
               onPressed: () async {
+                if (_actionBusy) return;
+                _actionBusy = true;
                 Navigator.pop(ctx);
                 try {
                   await ref.read(pendingApprovalsProvider.notifier).takeAction(
@@ -157,6 +162,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                       'İşlem başarısız: ${DioErrorHandler.getErrorMessage(e)}',
                     );
                   }
+                } finally {
+                  _actionBusy = false;
                 }
               },
               child: const Text('Fiyatı Güncelle'),
@@ -210,6 +217,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
               foregroundColor: Colors.white,
             ),
             onPressed: () async {
+              if (_actionBusy) return;
+              _actionBusy = true;
               final noteText = noteController.text;
               Navigator.pop(ctx);
               try {
@@ -231,6 +240,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                     'İşlem başarısız: ${DioErrorHandler.getErrorMessage(e)}',
                   );
                 }
+              } finally {
+                _actionBusy = false;
               }
             },
             child: const Text('Kaldır / Reddet'),

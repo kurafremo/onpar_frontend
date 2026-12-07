@@ -1499,7 +1499,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
               subtitle: const Text(
-                'Açık (Varsayılan): Hızlı Satış (POS) ekranındayken modal açmadan doğrudan sepete ekler.\nKapalı: POS ekranında da 2 seçenekli Akıllı Barkod Aksiyon Modalı açılır.',
+                'Açık (Varsayılan): Hızlı Satış (POS) ekranındayken kayıtlı ürünü modal açmadan doğrudan sepete +1 ekler.\nKapalı: POS ekranında da 1-5 kısayollu Barkod İşlem Modalı açılır.',
                 style: TextStyle(fontSize: 11.5, height: 1.35),
               ),
               value: scannerPrefs.posFastCheckoutMode,
@@ -1512,7 +1512,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   context,
                   val
                       ? 'POS Hızlı Kasa Modu açıldı.'
-                      : 'Evrensel 2 Seçenekli Barkod Modalı tüm ekranlar için etkin.',
+                      : '1-5 kısayollu Barkod İşlem Modalı tüm ekranlar için etkin.',
+                );
+              },
+            ),
+
+            // 2.1 KAYITSIZ BARKOD DAVRANIŞI
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Kayıtsız barkodda sormadan doğrudan Yeni Ürün Ekle\'yi aç',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              subtitle: const Text(
+                'Kapalı (Varsayılan): Kayıtsız barkodda 1-3 kısayollu Yeni Barkod Aksiyon Modalı açılır.\nAçık: Modal atlanır; Yeni Parça formu (barkod/OEM dolu, AI analizli) doğrudan açılır.',
+                style: TextStyle(fontSize: 11.5, height: 1.35),
+              ),
+              value: scannerPrefs.unregisteredOpensAddPartDirectly,
+              activeThumbColor: AppColors.successGreen,
+              onChanged: (val) {
+                ref
+                    .read(barcodeScannerSettingsProvider.notifier)
+                    .setUnregisteredOpensAddPartDirectly(val);
+                AppSnackBar.showSuccess(
+                  context,
+                  val
+                      ? 'Kayıtsız barkodlar doğrudan Yeni Parça formunu açacak.'
+                      : 'Kayıtsız barkodlarda Yeni Barkod Aksiyon Modalı sorulacak.',
                 );
               },
             ),

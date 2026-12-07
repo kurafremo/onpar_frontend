@@ -1,3 +1,4 @@
+import '../../../core/utils/turkish_text.dart';
 import 'package:uuid/uuid.dart';
 
 class SaleRecord {
@@ -141,7 +142,9 @@ class SaleRecord {
       buyerName: (parsedBuyer != null && parsedBuyer.isNotEmpty) ? parsedBuyer : null,
       companyName: json['company_name']?.toString().trim(),
       vehiclePlate: (parsedPlate != null && parsedPlate.isNotEmpty) ? parsedPlate : null,
-      vehicleBrandModel: json['vehicle_brand_model']?.toString().trim(),
+      vehicleBrandModel: json['vehicle_brand_model'] == null
+          ? null
+          : TurkishText.vehicleTitle(json['vehicle_brand_model'].toString()),
       vehicleInfo: json['vehicle_info']?.toString().trim(),
       notes: rawNote,
       createdAt: _parseDate(rawDate),

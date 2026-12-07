@@ -7,7 +7,6 @@ import '../../features/spare_parts/providers/auth_provider.dart';
 import '../../features/spare_parts/providers/cart_provider.dart';
 import '../../features/spare_parts/providers/spare_part_provider.dart';
 import '../../features/spare_parts/repositories/spare_part_repository.dart';
-import '../../features/spare_parts/views/add_part_page.dart';
 import '../constants/app_colors.dart';
 import '../services/hardware_barcode_service.dart';
 import '../services/hardware_feedback.dart';
@@ -17,17 +16,19 @@ import 'barcode_action_bottom_sheet.dart';
 import 'barcode_quick_action_dialog.dart';
 import 'erp_command_palette.dart';
 import 'print_status_badge.dart';
+import 'unregistered_barcode_sheet.dart';
 
 /// ============================================================================
 /// MERKEZİ DONANIM BARKOD YÖNLENDİRİCİSİ (Netum YHDA 1D/2D) — BAĞLAMSAL AKILLI AKIŞ
 /// ============================================================================
 /// Sorgu 3 sn zaman aşımlı ve `try/finally` korumalıdır: "aranıyor" durumu asla asılı kalmaz.
-/// 1. KAYITSIZ ÜRÜN (404): AddPartPage(initialBarcode) açılır, Gemini AI analizi başlar,
-///    kayıttan sonra PrintLabelBottomSheet otomatik açılır.
-/// 2. ZAMAN AŞIMI / AĞ HATASI: Yeni kayıt açılmaz (yanlışlıkla mükerrer kayıt önlenir), uyarı gösterilir.
+/// 1. KAYITSIZ ÜRÜN (404 -> null, hata DEĞİL): UnregisteredBarcodeSheet (1-3 + Esc):
+///    [1] Yeni Ürün Ekle [2] Toros Parça Talebi [3] Panoya Kopyala.
+///    Ayarlar'da "sormadan doğrudan Yeni Ürün Ekle" açıksa AddPartPage doğrudan açılır.
+/// 2. ZAMAN AŞIMI / AĞ HATASI: Aynı modal "doğrulanamadı" uyarısıyla açılır (otomatik kayıt yok).
 /// 3. PARÇA BULUNDU:
 ///    - POS (Hızlı Satış) ekranı + hızlı mod: doğrudan sepete +1.
-///    - Diğer ekranlar: BarcodeActionBottomSheet (aktif modüle göre OnPar veya Toros aksiyonları).
+///    - Diğer ekranlar: BarcodeActionBottomSheet (1-5 + Esc; OnPar veya Toros aksiyonları).
 class GlobalBarcodeListenerWidget extends ConsumerStatefulWidget {
   final Widget child;
 
@@ -58,8 +59,9 @@ class _GlobalBarcodeListenerWidgetState
     ref.read(barcodeScannerSettingsProvider);
     final service = HardwareBarcodeService();
     service.startListening();
-    _barcodeSubscription =
-        service.onBarcodeScanned.listen(_handleScannedBarcode);
+    _barcodeSubscription = service.onBarcodeScanned.listen(
+      _handleScannedBarcode,
+    );
   }
 
   @override
@@ -114,22 +116,21 @@ class _GlobalBarcodeListenerWidgetState
       if (matches(p)) return BarcodeLookupResult.found(p);
     }
 
-    // 2. Sunucu: önce tam /api/spare-parts/{barcode}, sonra genel arama
+    // 2. Sunucu: GET /api/spare-parts/{barcode} — barkod, OEM ve ayraç duyarsız (kanonik)
+    //    eşleşmeyi backend yapar. 404 => null => Kayıtsız Ürün (hata DEĞİL).
+    //    Not: Eskiden burada bulanık arama yapılıp "tek sonuç döndüyse onu seç" deniyordu;
+    //    bu, kayıtsız barkodda alakasız parçayı açabiliyor ve 3 sn bütçesini aşıyordu.
     try {
       final repo = ref.read(sparePartRepositoryProvider);
-      final exact = await repo.getPartByBarcode(code.trim());
+      final exact = await repo
+          .getPartByBarcode(code.trim())
+          .timeout(SparePartRepositoryTimeouts.barcode);
       if (exact != null) return BarcodeLookupResult.found(exact);
-
-      final results = await repo
-          .getSpareParts(query: code.trim(), limit: 10)
-          .timeout(SparePartRepositoryTimeouts.search);
-      for (final p in results) {
-        if (matches(p)) return BarcodeLookupResult.found(p);
-      }
-      if (results.length == 1) return BarcodeLookupResult.found(results.first);
       return const BarcodeLookupResult.notFound();
     } on TimeoutException {
-      debugPrint('[GlobalBarcodeListener] Barkod sorgusu 3 sn zaman aşımı: $code');
+      debugPrint(
+        '[GlobalBarcodeListener] Barkod sorgusu 3 sn zaman aşımı: $code',
+      );
       return const BarcodeLookupResult.timeout();
     } catch (e) {
       debugPrint('[GlobalBarcodeListener] Sunucu barkod sorgu hatası: $e');
@@ -256,47 +257,52 @@ class _GlobalBarcodeListenerWidgetState
     final navContext = rootNavigatorKey.currentContext;
     if (navContext == null || !navContext.mounted) return;
 
-    // Zaman aşımı / ağ hatası: kayıtsız sayma (mükerrer kayıt riski), uyar
-    if (lookup.status == BarcodeLookupStatus.timeout ||
-        lookup.status == BarcodeLookupStatus.error) {
-      final msg = lookup.status == BarcodeLookupStatus.timeout
-          ? 'Sunucu 3 sn içinde yanıt vermedi — tekrar okutun'
-          : 'Barkod sorgulanamadı (bağlantı hatası)';
-      _showScanHud(
-        barcode: cleaned,
-        statusText: msg,
-        accentColor: AppColors.dangerRed,
-      );
+    // Zaman aşımı / ağ hatası: kayıt durumu doğrulanamadı. Hata ile durmak yerine
+    // Yeni Barkod Aksiyon Modalı "doğrulanamadı" uyarısıyla açılır (backend aynı barkodla
+    // ikinci kartı zaten reddeder: 400 "Bu barkoda sahip bir parca zaten mevcut").
+    final lookupFailed =
+        lookup.status == BarcodeLookupStatus.timeout ||
+        lookup.status == BarcodeLookupStatus.error;
+    if (lookupFailed) {
       HardwareFeedback.error();
-      AppSnackBar.showWarning(navContext, '$msg: $cleaned');
-      return;
     }
 
     final matchedPart = lookup.part;
 
     // -------------------------------------------------------------------------
-    // DURUM 1: KAYITSIZ ÜRÜN (404)
+    // DURUM 1: KAYITSIZ ÜRÜN (404) — ASLA hata değil
     // -------------------------------------------------------------------------
-    // Doğrudan AddPartPage(initialBarcode: cleaned) aç -> Gemini AI otomatik dolar,
-    // kayıttan sonra etiket ekranı otomatik açılır.
+    // Varsayılan: [1] Yeni Ürün Ekle [2] Toros Parça Talebi [3] Panoya Kopyala (Esc kapat).
+    // Ayarlar'da "sormadan doğrudan Yeni Ürün Ekle" açıksa AddPartPage doğrudan açılır.
     if (matchedPart == null) {
-      if (!user.canAccessOnPar) {
-        _showScanHud(
-          barcode: cleaned,
-          statusText: 'Kayıtsız Ürün — parça ekleme yetkisi yok',
-          accentColor: AppColors.warningAmber,
+      final directAdd =
+          !lookupFailed &&
+          user.canAccessOnPar &&
+          ref
+              .read(barcodeScannerSettingsProvider)
+              .unregisteredOpensAddPartDirectly;
+      _showScanHud(
+        barcode: cleaned,
+        statusText: lookupFailed
+            ? 'Sunucu doğrulayamadı — aksiyon seçin'
+            : directAdd
+            ? 'Kayıtsız Ürün — Yeni Parça & AI Analiz açıldı'
+            : 'Kayıtsız Ürün — aksiyon seçin (1-3)',
+        accentColor: lookupFailed
+            ? AppColors.warningAmber
+            : AppColors.accentBlue,
+      );
+      if (directAdd) {
+        await UnregisteredBarcodeSheet.runAction(
+          UnregisteredBarcodeAction.addNewPart,
+          cleaned,
         );
         return;
       }
-      _showScanHud(
+      await UnregisteredBarcodeSheet.show(
+        navContext,
         barcode: cleaned,
-        statusText: 'Kayıtsız Ürün — Yeni Parça & AI Analiz açıldı',
-        accentColor: AppColors.accentBlue,
-      );
-      rootNavigatorKey.currentState?.push(
-        MaterialPageRoute(
-          builder: (_) => AddPartPage(initialBarcode: cleaned),
-        ),
+        lookupFailed: lookupFailed,
       );
       return;
     }
@@ -305,9 +311,11 @@ class _GlobalBarcodeListenerWidgetState
     // DURUM 2: PARÇA BULUNDU (stok 0 olsa da bağlamsal modal açılır; satış pasif olur)
     // -------------------------------------------------------------------------
     final scannerPrefs = ref.read(barcodeScannerSettingsProvider);
-    final isOnParModule = user.isPartsSales ||
+    final isOnParModule =
+        user.isPartsSales ||
         ref.read(activeModuleProvider) == ActiveErpModule.onPar;
-    final isCurrentlyOnNewSale = _isRootHomeCurrent() &&
+    final isCurrentlyOnNewSale =
+        _isRootHomeCurrent() &&
         isOnParModule &&
         user.canAccessOnPar &&
         ref.read(activeBottomTabIndexProvider) == 2;
@@ -378,81 +386,87 @@ class _GlobalBarcodeListenerWidgetState
           Positioned(
             top: 58,
             right: 18,
+            // Görsel HUD her okutmada değişir; ekran okuyucu ağacına (Windows UIA / AXTree)
+            // her seferinde düğüm eklenip silinmesin diye semantics'ten çıkarılır.
             child: IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: _hudVisible ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 180),
-                child: Material(
-                  color: Colors.transparent,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 380),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.corporateNavy.withValues(alpha: 0.96),
-                      borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
-                      border: Border.all(
-                        color: _hudAccentColor.withValues(alpha: 0.65),
-                        width: 1.2,
+              child: ExcludeSemantics(
+                child: AnimatedOpacity(
+                  opacity: _hudVisible ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 180),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.22),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.corporateNavy.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(
+                          ErpTheme.cardRadius,
                         ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: _hudAccentColor.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Icon(
-                            Icons.qr_code_scanner_rounded,
-                            size: 15,
-                            color: _hudAccentColor,
-                          ),
+                        border: Border.all(
+                          color: _hudAccentColor.withValues(alpha: 0.65),
+                          width: 1.2,
                         ),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _hudBarcode!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: ErpTheme.tabular(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w800,
-                                  fontFamily: 'Consolas',
-                                  color: Colors.white,
-                                ),
-                              ),
-                              if (_hudStatusText != null)
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.22),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: _hudAccentColor.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Icon(
+                              Icons.qr_code_scanner_rounded,
+                              size: 15,
+                              color: _hudAccentColor,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                                 Text(
-                                  _hudStatusText!,
+                                  _hudBarcode!,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: Color(0xFFCBD5E1),
+                                  style: ErpTheme.tabular(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    fontFamily: 'Consolas',
+                                    color: Colors.white,
                                   ),
                                 ),
-                            ],
+                                if (_hudStatusText != null)
+                                  Text(
+                                    _hudStatusText!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -475,9 +489,9 @@ class BarcodeLookupResult {
   const BarcodeLookupResult._(this.status, {this.part, this.errorMessage});
 
   const BarcodeLookupResult.found(SparePart p)
-      : this._(BarcodeLookupStatus.found, part: p);
+    : this._(BarcodeLookupStatus.found, part: p);
   const BarcodeLookupResult.notFound() : this._(BarcodeLookupStatus.notFound);
   const BarcodeLookupResult.timeout() : this._(BarcodeLookupStatus.timeout);
   const BarcodeLookupResult.error(String message)
-      : this._(BarcodeLookupStatus.error, errorMessage: message);
+    : this._(BarcodeLookupStatus.error, errorMessage: message);
 }

@@ -80,6 +80,8 @@ flutter:
     - .env
     - assets/branding/
     - assets/branding/onpar_logo_icon.png
+    # Türkçe tam destekli, çevrimdışı PDF fontları (Roboto, Apache 2.0)
+    - assets/fonts/
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg
 

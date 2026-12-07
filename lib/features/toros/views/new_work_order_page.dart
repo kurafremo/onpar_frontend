@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/utils/turkish_text.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/erp_date_picker.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/cross_shop_models.dart';
 import '../models/service_customer_model.dart';
@@ -26,11 +28,15 @@ class NewWorkOrderPage extends ConsumerStatefulWidget {
   /// bu parçalar OnPar stoğundan iç transferle (tek transaction) eklenir.
   final List<PartTransferLine> initialParts;
 
+  /// Kayıtsız barkod modalı "[2] Toros Parça Talebi": şikayet/talep alanı önceden dolar.
+  final String? initialComplaint;
+
   const NewWorkOrderPage({
     super.key,
     this.initialPlate,
     this.initialServiceCustomer,
     this.initialParts = const [],
+    this.initialComplaint,
   });
 
   @override
@@ -116,6 +122,10 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
 
     if (widget.initialServiceCustomer != null) {
       _selectedTorosCustomer = widget.initialServiceCustomer;
+    }
+    final complaint = widget.initialComplaint?.trim();
+    if (complaint != null && complaint.isNotEmpty) {
+      _complaintController.text = complaint;
     }
     if (widget.initialPlate != null && widget.initialPlate!.trim().isNotEmpty) {
       _plateController.text = widget.initialPlate!.trim().toUpperCase();
@@ -681,29 +691,18 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
 
   Future<void> _pickEstimatedDeliveryDate() async {
     final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _estimatedDeliveryAt ?? now.add(const Duration(days: 1)),
+    final tomorrow = DateTime(now.year, now.month, now.day + 1, 17);
+    // Tek pencerede Türkçe takvim + 24 saat çarkı (Apple tarzı ErpDatePicker)
+    final picked = await ErpDatePicker.pickDateTime(
+      context,
+      title: 'Tahmini Teslim',
+      initialDate: _estimatedDeliveryAt ?? tomorrow,
       firstDate: now,
       lastDate: now.add(const Duration(days: 180)),
+      presets: ErpDatePreset.future(),
     );
-    if (date == null || !mounted) return;
-
-    final time = await showTimePicker(
-      context: context,
-      initialTime: const TimeOfDay(hour: 17, minute: 0),
-    );
-    if (!mounted) return;
-
-    setState(() {
-      _estimatedDeliveryAt = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time?.hour ?? 17,
-        time?.minute ?? 0,
-      );
-    });
+    if (picked == null || !mounted) return;
+    setState(() => _estimatedDeliveryAt = picked);
   }
 
   String? _buildCombinedIntakeNotes() {
@@ -740,8 +739,8 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
           _estimatedCostController.text.trim().replaceAll(',', '.'),
         ),
         intakeNotes: _buildCombinedIntakeNotes(),
-        vehicleBrand: _brandController.text.trim(),
-        vehicleModel: _modelController.text.trim(),
+        vehicleBrand: TurkishText.vehicleTitle(_brandController.text),
+        vehicleModel: TurkishText.vehicleTitle(_modelController.text),
         vehicleYear: int.tryParse(_yearController.text.trim()),
         vehicleVin: _vinController.text.trim(),
         vehicleEngineCode: _engineCodeController.text.trim(),
@@ -1667,14 +1666,18 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
                                 ),
                                 child: Text(
                                   _estimatedDeliveryAt != null
-                                      ? DateFormat('dd.MM HH:mm')
-                                          .format(_estimatedDeliveryAt!)
+                                      ? '${ErpDatePicker.relativeLabel(_estimatedDeliveryAt!)} • ${DateFormat('HH:mm').format(_estimatedDeliveryAt!)}'
                                       : 'Seçiniz',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 13,
+                                    fontWeight: _estimatedDeliveryAt != null
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
                                     color: _estimatedDeliveryAt != null
-                                        ? AppColors.textDark
-                                        : Colors.grey,
+                                        ? AppColors.textPrimary(context)
+                                        : AppColors.textTertiary(context),
                                   ),
                                 ),
                               ),

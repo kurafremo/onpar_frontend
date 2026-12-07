@@ -12,6 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'erp_pdf_fonts.dart';
 import 'windows_raw_printer.dart';
 
 enum ThermalLabelTemplate {
@@ -659,6 +660,19 @@ class PrinterService {
   /// Windows'ta çevrimdışı (0ms) Türkçe karakter ve ₺ simgesi destekli sistem fontlarını yükler.
   static Future<_CachedPdfFonts> _getLabelFonts() async {
     if (_cachedFonts != null) return _cachedFonts!;
+
+    // 1. Uygulamaya paketlenmiş Roboto (assets/fonts): çevrimdışı, tüm Türkçe glifler + ₺
+    try {
+      final bundled = await ErpPdfFonts.load();
+      _cachedFonts = _CachedPdfFonts(
+        bundled.regular,
+        bundled.bold,
+        supportsTurkishUnicode: true,
+      );
+      return _cachedFonts!;
+    } catch (e) {
+      debugPrint('[PrinterService] Paket fontu yüklenemedi, sistem fontu denenecek: $e');
+    }
 
     if (!kIsWeb && Platform.isWindows) {
       final winDir = Platform.environment['WINDIR'] ?? r'C:\Windows';

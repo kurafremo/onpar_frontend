@@ -1,3 +1,4 @@
+import '../../../core/utils/turkish_text.dart';
 class WorkOrderItem {
   final int id;
   final int workOrderId;
@@ -229,7 +230,9 @@ class WorkOrder {
           ? DateTime.tryParse(json['updated_at'].toString())
           : null,
       plateNumber: resolvedPlate,
-      vehicleInfo: json['vehicle_info'] as String?,
+      vehicleInfo: json['vehicle_info'] == null
+          ? null
+          : TurkishText.vehicleTitle(json['vehicle_info'].toString()),
       customerName: json['customer_name'] as String?,
       customerPhone: json['customer_phone'] as String?,
       customerTorosBalance:

@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/utils/turkish_text.dart';
+import 'package:intl/intl.dart';
 
 import '../providers/spare_part_provider.dart';
 import '../models/spare_part_model.dart';
 import '../models/sale_record_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
-import 'add_part_page.dart';
+import '../repositories/spare_part_repository.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/unregistered_barcode_sheet.dart';
 import '../../../core/services/hardware_barcode_service.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
@@ -57,6 +60,8 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
   double get _totalPrice => ref.read(cartProvider).fold(0, (sum, item) => sum + (item.part.sellPrice * item.quantity));
   double get _totalCost => ref.read(cartProvider).fold(0, (sum, item) => sum + (item.part.buyPrice * item.quantity));
   double get _netProfit => _totalPrice - _totalCost;
+  static final NumberFormat _currencyFormat =
+      NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
 
   @override
   void initState() {
@@ -171,22 +176,18 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
       }
     }
 
+    bool lookupFailed = false;
     if (match == null) {
+      // GET /api/spare-parts/{barcode}: 404 => null (Kayıtsız Ürün), hata fırlatmaz.
       try {
-        final remote = await ref
+        match = await ref
             .read(sparePartRepositoryProvider)
-            .getSpareParts(query: cleanCode, limit: 10);
-        for (final p in remote) {
-          if (p.barcode?.trim().toLowerCase() == lower ||
-              p.oemCode?.trim().toLowerCase() == lower) {
-            match = p;
-            break;
-          }
-        }
-        if (match == null && remote.length == 1) {
-          match = remote.first;
-        }
-      } catch (_) {}
+            .getPartByBarcode(cleanCode)
+            .timeout(SparePartRepositoryTimeouts.barcode);
+      } catch (e) {
+        debugPrint('[POS] Barkod sorgusu doğrulanamadı: $e');
+        lookupFailed = true;
+      }
     }
 
     if (!mounted) return;
@@ -200,48 +201,21 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
       return;
     }
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(
-              Icons.qr_code_scanner_rounded,
-              color: AppColors.energeticOrange,
-              size: 20,
-            ),
-            SizedBox(width: 8),
-            Expanded(child: Text('Bu Barkodla Kayıtlı Parça Yok')),
-          ],
-        ),
-        content: Text(
-          '"$cleanCode" barkodlu ürün stokta kayıtlı değil.\n\nYeni parça kartı açarak stoklara eklemek ister misiniz?',
-          style: const TextStyle(fontSize: 13.5, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Vazgeç'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => AddPartPage(initialBarcode: cleanCode),
-                ),
-              );
-            },
-            icon: const Icon(Icons.add_box_outlined, size: 16),
-            label: const Text('Yeni Parça Ekle'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.energeticOrange,
-              foregroundColor: Colors.white,
-            ),
-          ),
-        ],
-      ),
+    // Kayıtsız ürün: hata yerine 1-3 kısayollu Yeni Barkod Aksiyon Modalı
+    // (Ayarlar'da "doğrudan Yeni Ürün Ekle" açıksa sormadan AddPartPage).
+    final directAdd = !lookupFailed &&
+        ref.read(barcodeScannerSettingsProvider).unregisteredOpensAddPartDirectly;
+    if (directAdd) {
+      await UnregisteredBarcodeSheet.runAction(
+        UnregisteredBarcodeAction.addNewPart,
+        cleanCode,
+      );
+      return;
+    }
+    await UnregisteredBarcodeSheet.show(
+      context,
+      barcode: cleanCode,
+      lookupFailed: lookupFailed,
     );
   }
 
@@ -682,7 +656,7 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
           buyerName: _buyerNameCtrl.text.trim(),
           companyName: _companyNameCtrl.text.trim(),
           vehiclePlate: PlateUtils.normalize(_vehiclePlateCtrl.text),
-          vehicleBrandModel: _vehicleBrandModelCtrl.text.trim(),
+          vehicleBrandModel: TurkishText.vehicleTitle(_vehicleBrandModelCtrl.text),
           notes: _notesCtrl.text.trim(),
           paymentMethod: _selectedPaymentMethod,
           customerId: _selectedCustomerId,
@@ -1085,6 +1059,17 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Üst kısım (kâr + plaka + Toros banner'ı) sınırlı yükseklikte kaydırılır;
+                  // GENEL TOPLAM + ÖDEME AL satırı her ekran boyutunda görünür kalır.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: (MediaQuery.sizeOf(context).height * 0.32)
+                          .clamp(96.0, 260.0),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                   if (isAdmin && cart.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -1122,31 +1107,43 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
                           setState(() => _activeTorosOrder = r),
                     ),
                   ),
+                        ],
+                      ),
+                    ),
+                  ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'GENEL TOPLAM',
-                            style: TextStyle(
-                              color: AppColors.textTertiary(context),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 10.5,
-                              letterSpacing: 0.5,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'GENEL TOPLAM',
+                              style: TextStyle(
+                                color: AppColors.textTertiary(context),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 10.5,
+                                letterSpacing: 0.5,
+                              ),
                             ),
-                          ),
-                          Text(
-                            '₺${_totalPrice.toStringAsFixed(2)}',
-                            style: ErpTheme.tabular(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.successGreen,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _currencyFormat.format(_totalPrice),
+                                maxLines: 1,
+                                style: ErpTheme.tabular(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.successGreen,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 12),
                       SizedBox(
                         height: 44,
                         child: ElevatedButton.icon(
