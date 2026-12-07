@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../constants/app_colors.dart';
 import '../network/network_status_provider.dart';
 import '../offline/offline_sync_manager.dart';
+import '../theme/erp_theme.dart';
 
-/// Ekranın üstünde bağlantı koptuğunda beliren kurumsal çevrimdışı banner'ı
 class OfflineStatusBanner extends ConsumerWidget {
   final Widget child;
   const OfflineStatusBanner({super.key, required this.child});
@@ -13,7 +14,6 @@ class OfflineStatusBanner extends ConsumerWidget {
     final isOnline = ref.watch(isOnlineProvider);
     final queueCount = ref.watch(offlineQueueCountProvider);
 
-    // Ağ geri geldiğinde bekleyen satış varsa otomatik senkronizasyonu tetikle
     ref.listen<bool>(isOnlineProvider, (previous, current) {
       if (previous == false && current == true) {
         ref.read(offlineSyncManagerProvider).syncPendingSales().then((_) {
@@ -22,28 +22,46 @@ class OfflineStatusBanner extends ConsumerWidget {
       }
     });
 
+    final showBanner = !isOnline || queueCount > 0;
+
     return Column(
       children: [
-        if (!isOnline)
+        if (showBanner)
           Material(
-            color: const Color(0xFF37474F), // Slate Grey
+            color: AppColors.corporateNavy,
             child: SafeArea(
               bottom: false,
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+                decoration: const BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFF1E293B), width: 1),
+                  ),
+                ),
                 child: Row(
                   children: [
-                    const Icon(Icons.wifi_off_rounded, color: Colors.amberAccent, size: 20),
-                    const SizedBox(width: 10),
+                    Icon(
+                      isOnline
+                          ? Icons.cloud_upload_outlined
+                          : Icons.wifi_off_rounded,
+                      color: isOnline
+                          ? AppColors.energeticOrange
+                          : AppColors.warningAmber,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        queueCount > 0
-                            ? 'Çevrimdışı Mod: $queueCount adet satış kuyrukta bekliyor.'
-                            : 'Çevrimdışı Mod: İnternet bağlantısı yok.',
-                        style: const TextStyle(
+                        !isOnline
+                            ? (queueCount > 0
+                                ? 'Çevrimdışı Mod: $queueCount adet satış kuyrukta bekliyor.'
+                                : 'Çevrimdışı Mod: Sunucu bağlantısı yok.')
+                            : 'Kuyrukta senkronizasyon bekleyen $queueCount adet çevrimdışı satış var.',
+                        style: ErpTheme.tabular(
                           color: Colors.white,
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -51,15 +69,31 @@ class OfflineStatusBanner extends ConsumerWidget {
                     if (queueCount > 0)
                       TextButton(
                         style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          foregroundColor: Colors.amberAccent,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          foregroundColor: AppColors.energeticOrange,
                         ),
                         onPressed: () {
-                          ref.read(offlineSyncManagerProvider).syncPendingSales().then((_) {
-                            ref.read(offlineQueueCountProvider.notifier).refresh();
+                          ref
+                              .read(offlineSyncManagerProvider)
+                              .syncPendingSales()
+                              .then((_) {
+                            ref
+                                .read(offlineQueueCountProvider.notifier)
+                                .refresh();
                           });
                         },
-                        child: const Text('Şimdi Dene', style: TextStyle(fontSize: 12)),
+                        child: const Text(
+                          'Senkronize Et',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                   ],
                 ),

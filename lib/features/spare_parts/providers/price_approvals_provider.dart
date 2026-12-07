@@ -1,0 +1,135 @@
+import 'dart:async';
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/dio_client.dart';
+import '../models/pending_approval_model.dart';
+import 'spare_part_provider.dart';
+
+final agentStatusProvider = FutureProvider.autoDispose<AgentStatusInfo>((ref) async {
+  Response response;
+  try {
+    response = await dioClient.get('/api/pricing/agent/status');
+  } on DioException catch (e) {
+    if (e.response?.statusCode == 404) {
+      response = await dioClient.get('/pricing/agent/status');
+    } else {
+      rethrow;
+    }
+  }
+  return AgentStatusInfo.fromJson(response.data as Map<String, dynamic>);
+});
+
+class PendingApprovalsNotifier extends AsyncNotifier<List<PendingPriceApproval>> {
+  @override
+  Future<List<PendingPriceApproval>> build() async {
+    return _fetchApprovals();
+  }
+
+  Future<List<PendingPriceApproval>> _fetchApprovals() async {
+    Response response;
+    try {
+      response = await dioClient.get('/api/pricing/pending-approvals');
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        response = await dioClient.get('/pricing/pending-approvals');
+      } else {
+        rethrow;
+      }
+    }
+    final data = response.data as List<dynamic>? ?? [];
+    return data
+        .map((e) => PendingPriceApproval.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncValue.loading();
+    state = await AsyncValue.guard(() => _fetchApprovals());
+    ref.invalidate(agentStatusProvider);
+  }
+
+  Future<void> takeAction({
+    required int approvalId,
+    required String action, // 'APPROVE' veya 'REJECT'
+    bool applyToSellPrice = true,
+    double? customSellPrice,
+    String? note,
+  }) async {
+    final payload = {
+      'action': action,
+      'apply_to_sell_price': applyToSellPrice,
+      'custom_sell_price': customSellPrice,
+      'note': note ?? '',
+    };
+    try {
+      await dioClient.post(
+        '/api/pricing/pending-approvals/$approvalId/action',
+        data: payload,
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        await dioClient.post(
+          '/pricing/pending-approvals/$approvalId/action',
+          data: payload,
+        );
+      } else {
+        rethrow;
+      }
+    }
+    await refresh();
+    ref.invalidate(sparePartsProvider);
+    ref.invalidate(brandPartsProvider);
+    ref.invalidate(criticalSparePartsProvider);
+  }
+
+  /// Ajanı tetikler ve arka plandaki tarama tamamlanana kadar durumu izler
+  Future<String> triggerAgentRun({bool dryRun = false}) async {
+    Response response;
+    try {
+      response = await dioClient.post(
+        '/api/pricing/agent/run',
+        queryParameters: {'dry_run': dryRun},
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        response = await dioClient.post(
+          '/pricing/agent/run',
+          queryParameters: {'dry_run': dryRun},
+        );
+      } else {
+        rethrow;
+      }
+    }
+
+    ref.invalidate(agentStatusProvider);
+
+    // Arka plandaki ajan görevi bitene kadar kısa aralıklarla durumu kontrol et
+    const pollDelay = Duration(seconds: 2);
+    const maxPolls = 45; // Azami 90 saniye izleme
+    for (int i = 0; i < maxPolls; i++) {
+      await Future.delayed(pollDelay);
+      try {
+        final statusResp = await dioClient.get('/api/pricing/agent/status');
+        final statusData = statusResp.data;
+        if (statusData is Map<String, dynamic>) {
+          final running = statusData['is_running'] == true;
+          if (!running) {
+            break;
+          }
+        }
+      } catch (_) {
+        break;
+      }
+    }
+
+    await refresh();
+    return response.data is Map && response.data['message'] != null
+        ? response.data['message'].toString()
+        : 'Fiyat Ajanı taraması başarıyla tamamlandı.';
+  }
+}
+
+final pendingApprovalsProvider =
+    AsyncNotifierProvider<PendingApprovalsNotifier, List<PendingPriceApproval>>(
+  PendingApprovalsNotifier.new,
+);

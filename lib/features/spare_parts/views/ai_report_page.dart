@@ -1,15 +1,19 @@
+// lib/features/spare_parts/views/ai_report_page.dart
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:path_provider/path_provider.dart'; // YENİ: Klasör yolları için eklendi
-import '../providers/ai_report_provider.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/theme/erp_theme.dart';
+import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
+import '../providers/ai_report_provider.dart';
 
 class AiReportPage extends ConsumerStatefulWidget {
   const AiReportPage({super.key});
@@ -21,7 +25,6 @@ class AiReportPage extends ConsumerStatefulWidget {
 class _AiReportPageState extends ConsumerState<AiReportPage> {
   bool _isGeneratingPdf = false;
 
-  // --- DİREKT WHATSAPP ENTEGRASYONU ---
   Future<void> _shareViaWhatsApp(String reportText) async {
     final String welcomeMessage =
         "*ON-PAR YAPAY ZEKA RAPORU*\n\n$reportText\n\n_Bu rapor On-Par ERP Sistemi tarafından otomatik oluşturulmuştur._";
@@ -34,13 +37,9 @@ class _AiReportPageState extends ConsumerState<AiReportPage> {
         await launchUrl(whatsappUri);
       } else {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'WhatsApp cihazınızda yüklü değil veya erişilemiyor!',
-              ),
-              backgroundColor: Colors.orange,
-            ),
+          AppSnackBar.showWarning(
+            context,
+            'WhatsApp cihazınızda yüklü değil veya erişilemiyor!',
           );
         }
       }
@@ -49,21 +48,15 @@ class _AiReportPageState extends ConsumerState<AiReportPage> {
     }
   }
 
-  // --- AKILLI PDF DİZGİ VE DİREKT İNDİRME MOTORU ---
   Future<void> _handlePdfAction(
     String reportText, {
     required bool isShare,
   }) async {
     setState(() => _isGeneratingPdf = true);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          isShare ? 'Paylaşım penceresi hazırlanıyor...' : 'PDF İndiriliyor...',
-        ),
-        backgroundColor: Colors.blueGrey,
-        duration: const Duration(seconds: 2),
-      ),
+    AppSnackBar.showInfo(
+      context,
+      isShare ? 'Paylaşım penceresi hazırlanıyor...' : 'PDF İndiriliyor...',
     );
 
     try {
@@ -317,38 +310,27 @@ class _AiReportPageState extends ConsumerState<AiReportPage> {
       if (isShare) {
         await Printing.sharePdf(bytes: bytes, filename: fileName);
       } else {
-        // --- SENİOR DOKUNUŞU: DİREKT KLASÖRE KAYDETME ---
         Directory? directory;
         if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-          directory =
-              await getDownloadsDirectory(); // Windows'ta İndirilenler klasörü
+          directory = await getDownloadsDirectory();
         } else {
-          directory =
-              await getApplicationDocumentsDirectory(); // Mobil cihazlar için
+          directory = await getApplicationDocumentsDirectory();
         }
 
         if (directory != null) {
           final file = File('${directory.path}/$fileName');
           await file.writeAsBytes(bytes);
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('PDF Başarıyla İndirildi:\n${file.path}'),
-                backgroundColor: Colors.green,
-                duration: const Duration(seconds: 4),
-              ),
+            AppSnackBar.showSuccess(
+              context,
+              'PDF Başarıyla İndirildi: ${file.path}',
             );
           }
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Hata oluştu: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
+        AppSnackBar.showError(context, 'Hata oluştu: $e');
       }
     } finally {
       if (mounted) setState(() => _isGeneratingPdf = false);
@@ -358,265 +340,331 @@ class _AiReportPageState extends ConsumerState<AiReportPage> {
   @override
   Widget build(BuildContext context) {
     final aiReportAsync = ref.watch(aiReportProvider);
+    final telemetry = ref.watch(aiJobTelemetryProvider);
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
+      backgroundColor: AppColors.bg(context),
       appBar: AppBar(
-        title: const Text(
-          'Yapay Zeka Analizi',
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: 18,
+        title: const Text('Stratejik Veri & Stok Analizi'),
+        actions: [
+          aiReportAsync.maybeWhen(
+            data: (text) => text != null
+                ? Row(
+                    children: [
+                      IconButton(
+                        icon: _isGeneratingPdf
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.download_rounded),
+                        tooltip: 'Cihaza İndir (PDF)',
+                        onPressed: _isGeneratingPdf
+                            ? null
+                            : () => _handlePdfAction(text, isShare: false),
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.share_outlined,
+                          color: AppColors.energeticOrange,
+                        ),
+                        tooltip: 'Dosyayı Paylaş',
+                        onPressed: _isGeneratingPdf
+                            ? null
+                            : () => _handlePdfAction(text, isShare: true),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+            orElse: () => const SizedBox.shrink(),
           ),
-        ),
-        centerTitle: true,
-        backgroundColor: AppColors.corporateNavy,
-        foregroundColor: Colors.white,
-        iconTheme: const IconThemeData(color: Colors.white),
-        actionsIconTheme: const IconThemeData(color: Colors.white),
-        elevation: 0,
-          actions: [
-            aiReportAsync.maybeWhen(
-              data: (text) => text != null
-                  ? Row(
-                      children: [
-                        // PDF İNDİR BUTONU
-                        IconButton(
-                          icon: _isGeneratingPdf
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.download_rounded,
-                                  color: Colors.white,
-                                ),
-                          tooltip: 'Cihaza İndir',
-                          onPressed: _isGeneratingPdf
-                              ? null
-                              : () => _handlePdfAction(text, isShare: false),
-                        ),
-                        // PAYLAŞ BUTONU
-                        IconButton(
-                          icon: const Icon(
-                            Icons.share_rounded,
-                            color: AppColors.energeticOrange,
-                          ),
-                          tooltip: 'Dosyayı Paylaş',
-                          onPressed: _isGeneratingPdf
-                              ? null
-                              : () => _handlePdfAction(text, isShare: true),
-                        ),
-                      ],
-                    )
-                  : const SizedBox(),
-              orElse: () => const SizedBox(),
-            ),
-          ],
-        ),
-        body: aiReportAsync.when(
-          data: (reportText) {
-            if (reportText == null) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(28.0),
+        ],
+      ),
+      body: aiReportAsync.when(
+        data: (reportText) {
+          if (reportText == null) {
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Container(
+                  margin: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(28),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface(context),
+                    borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+                    border: Border.all(color: AppColors.border(context)),
+                  ),
                   child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(20),
+                        width: 56,
+                        height: 56,
                         decoration: BoxDecoration(
-                          color: AppColors.corporateNavy.withValues(alpha: 0.08),
-                          shape: BoxShape.circle,
+                          color: AppColors.surfaceSubtle(context),
+                          borderRadius:
+                              BorderRadius.circular(ErpTheme.cardRadius),
+                          border: Border.all(color: AppColors.border(context)),
                         ),
-                        child: const Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 64,
-                          color: AppColors.corporateNavy,
+                        child: Icon(
+                          Icons.analytics_outlined,
+                          size: 28,
+                          color: AppColors.textPrimary(context),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        'Operasyonel & Finansal Röntgen Analizi',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary(context),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Tüm stok devir hızlarını, tedarikçi maliyetlerini ve satış trendlerini asenkron olarak analiz ederek yönetici raporu üretir.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.textSecondary(context),
+                          height: 1.45,
                         ),
                       ),
                       const SizedBox(height: 24),
-                      const Text(
-                        'Dükkanının Röntgenini Çekmeye Hazır mısın?',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.corporateNavy,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Yapay zeka tüm stoklarını, toptancılarını ve satışlarını analiz ederek sana özel stratejik bir rapor hazırlayacak.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 15, color: AppColors.textDark, height: 1.4),
-                      ),
-                      const SizedBox(height: 36),
                       SizedBox(
-                        height: 52,
+                        height: 44,
                         width: double.infinity,
                         child: ElevatedButton.icon(
                           onPressed: () => ref
                               .read(aiReportProvider.notifier)
                               .generateShopReport(),
-                          icon: const Icon(Icons.analytics_rounded, color: AppColors.energeticOrange),
-                          label: const Text(
-                            'Analizi Başlat',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.corporateNavy,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: const Text('Analizi Başlat'),
                         ),
                       ),
                     ],
                   ),
                 ),
-              );
-            }
+              ),
+            );
+          }
 
-          return Column(
-            children: [
-              Container(
-                width: double.infinity,
-                color: AppColors.corporateNavy,
-                padding: const EdgeInsets.only(bottom: 16, left: 20, right: 20),
-                child: const Row(
-                  children: [
-                    Icon(Icons.auto_awesome, color: AppColors.energeticOrange, size: 16),
-                    SizedBox(width: 8),
-                    Text(
-                      'On-Par Otomotiv AI Yönetici Raporu',
-                      style: TextStyle(
-                        color: AppColors.energeticOrange,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface(context),
+                        borderRadius:
+                            BorderRadius.circular(ErpTheme.cardRadius),
+                        border: Border.all(color: AppColors.border(context)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceSubtle(context),
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: AppColors.border(context),
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.insights_rounded,
+                                  color: AppColors.energeticOrange,
+                                  size: 16,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'On-Par Otomotiv Yönetici Analiz Raporu',
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary(context),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            child: Markdown(
+                              data: reportText,
+                              padding: const EdgeInsets.all(20),
+                              styleSheet: MarkdownStyleSheet(
+                                h1: TextStyle(
+                                  color: AppColors.textPrimary(context),
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                                h2: TextStyle(
+                                  color: AppColors.textPrimary(context),
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                h3: TextStyle(
+                                  color: AppColors.textPrimary(context),
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                p: TextStyle(
+                                  fontSize: 14,
+                                  height: 1.5,
+                                  color: AppColors.textSecondary(context),
+                                ),
+                                listBullet: TextStyle(
+                                  color: AppColors.textPrimary(context),
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Container(
-                  margin: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.corporateNavy.withValues(alpha: 0.06),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: Markdown(
-                      data: reportText,
-                      padding: const EdgeInsets.all(20),
-                      styleSheet: MarkdownStyleSheet(
-                        h1: const TextStyle(
-                          color: AppColors.corporateNavy,
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        h2: const TextStyle(
-                          color: AppColors.corporateNavy,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        p: const TextStyle(fontSize: 15, height: 1.5, color: AppColors.textDark),
-                        listBullet: const TextStyle(
-                          color: AppColors.corporateNavy,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => ref
-                            .read(aiReportProvider.notifier)
-                            .generateShopReport(),
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('Raporu Yenile'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.corporateNavy,
-                          side: const BorderSide(color: AppColors.corporateNavy),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => ref
+                                .read(aiReportProvider.notifier)
+                                .generateShopReport(),
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Raporu Yenile'),
                           ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => _shareViaWhatsApp(reportText),
-                        icon: const Icon(Icons.chat_rounded),
-                        label: const Text('WP ile Gönder'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF25D366),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () => _shareViaWhatsApp(reportText),
+                            icon: const Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('WhatsApp ile Gönder'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.successGreen,
+                              foregroundColor: Colors.white,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           );
         },
-        loading: () => Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const CircularProgressIndicator(color: AppColors.corporateNavy),
-              const SizedBox(height: 24),
-              const Text(
-                'Yapay Zeka verileri inceliyor...',
-                style: TextStyle(
-                  color: AppColors.corporateNavy,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
+        loading: () => _AiAnalysisLoadingView(telemetry: telemetry),
         error: (err, stack) => StateFeedbackWidget.error(
           error: err,
-          customTitle: 'Yapay Zeka Analizi Hazırlanamadı',
-          onRetry: () => ref.read(aiReportProvider.notifier).generateShopReport(),
+          customTitle: 'Analiz Raporu Hazırlanamadı',
+          onRetry: () =>
+              ref.read(aiReportProvider.notifier).generateShopReport(),
         ),
       ),
     );
   }
 }
 
+class _AiAnalysisLoadingView extends StatelessWidget {
+  final AiJobTelemetry telemetry;
+
+  const _AiAnalysisLoadingView({required this.telemetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final statusUpper = telemetry.status.toUpperCase();
+    final isProcessing = telemetry.status == 'processing';
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Container(
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.surface(context),
+            borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+            border: Border.all(color: AppColors.border(context)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 44,
+                height: 44,
+                child: CircularProgressIndicator(
+                  strokeWidth: 3,
+                  color: AppColors.energeticOrange,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Veriler Analiz Ediliyor...',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textPrimary(context),
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isProcessing
+                    ? 'Stok, satış ve tedarikçi verileriniz arka planda işleniyor...'
+                    : 'Analiz görevi kuyruğa alındı, işçi servisi başlatılıyor...',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textSecondary(context),
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  ErpStatusBadge(
+                    label: 'DURUM: $statusUpper',
+                    color: isProcessing
+                        ? AppColors.energeticOrange
+                        : AppColors.warningAmber,
+                  ),
+                  if (telemetry.elapsedSeconds > 0)
+                    ErpCodePill(text: '${telemetry.elapsedSeconds} SN'),
+                  if (telemetry.jobId != null)
+                    ErpCodePill(
+                      text: 'ID: ${telemetry.jobId!.substring(0, 8)}',
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

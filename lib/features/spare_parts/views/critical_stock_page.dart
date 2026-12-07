@@ -1,5 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import '../../../core/constants/app_colors.dart';
+import '../../../core/theme/erp_theme.dart';
+import '../../../core/widgets/erp_ui.dart';
+import '../../../core/widgets/print_label_modal_sheet.dart';
+import '../../../core/widgets/product_card.dart';
+import '../../../core/widgets/state_feedback_widget.dart';
+import '../models/spare_part_model.dart';
+import '../providers/auth_provider.dart';
 import '../providers/spare_part_provider.dart';
 import 'part_detail_page.dart';
 
@@ -8,92 +17,166 @@ class CriticalStockPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final partsAsync = ref.watch(sparePartsProvider);
+    final partsAsync = ref.watch(criticalSparePartsProvider);
+    final isAdmin = ref.watch(authStateProvider)?.isAdmin ?? false;
+    final isWide = MediaQuery.sizeOf(context).width >= 860;
+    final currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
 
     return Scaffold(
+      backgroundColor: AppColors.bg(context),
       appBar: AppBar(
         title: const Text('Kritik & Tükenen Stoklar'),
-        backgroundColor: Colors.red[700],
-        foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Listeyi Yenile',
+            onPressed: () => ref.invalidate(criticalSparePartsProvider),
+          ),
+        ],
       ),
       body: partsAsync.when(
         data: (parts) {
-          final criticalParts = parts.where((p) {
-            final criticalLevel = p.criticalStockLevel ?? 5;
-            return p.stockQuantity <= criticalLevel;
-          }).toList();
-
-          criticalParts.sort((a, b) => a.stockQuantity.compareTo(b.stockQuantity));
+          final criticalParts = [...parts]
+            ..sort((a, b) => a.stockQuantity.compareTo(b.stockQuantity));
 
           if (criticalParts.isEmpty) {
-            return const Center(
-              child: Text(
-                'Harika! Kritik seviyede stok bulunmuyor.',
-                style: TextStyle(fontSize: 16, color: Colors.green),
+            return StateFeedbackWidget.empty(
+              icon: Icons.check_circle_outline_rounded,
+              title: 'Kritik Seviyede Stok Yok',
+              message: 'Tüm stok kalemleri belirlenen minimum eşiğin üzerinde.',
+            );
+          }
+
+          if (isWide) {
+            return Padding(
+              padding: const EdgeInsets.all(16),
+              child: ErpDataTable<SparePart>(
+                items: criticalParts,
+                onRowTap: (part) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => PartDetailPage(part: part)),
+                ),
+                columns: [
+                  const ErpTableColumn(label: 'OEM / Barkod', fixedWidth: 164),
+                  const ErpTableColumn(label: 'Parça Adı', flex: 4),
+                  const ErpTableColumn(label: 'Marka', flex: 2),
+                  const ErpTableColumn(label: 'Raf', fixedWidth: 90),
+                  const ErpTableColumn(
+                    label: 'Kritik Eşik',
+                    fixedWidth: 100,
+                    alignment: Alignment.centerRight,
+                  ),
+                  const ErpTableColumn(
+                    label: 'Mevcut Stok',
+                    fixedWidth: 136,
+                    alignment: Alignment.centerRight,
+                  ),
+                  if (isAdmin)
+                    const ErpTableColumn(
+                      label: 'Alış (₺)',
+                      fixedWidth: 116,
+                      alignment: Alignment.centerRight,
+                    ),
+                  const ErpTableColumn(
+                    label: 'Satış (₺)',
+                    fixedWidth: 116,
+                    alignment: Alignment.centerRight,
+                  ),
+                ],
+                rowBuilder: (ctx, part, _) {
+                  final isOut = part.stockQuantity <= 0;
+                  return [
+                    ErpCodePill(
+                      text: part.oemCode?.isNotEmpty == true
+                          ? part.oemCode!
+                          : (part.barcode ?? '-'),
+                    ),
+                    Text(
+                      part.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary(ctx),
+                      ),
+                    ),
+                    Text(
+                      part.brand ?? '-',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary(ctx),
+                      ),
+                    ),
+                    Text(
+                      part.location ?? '-',
+                      style: ErpTheme.tabular(
+                        fontSize: 12,
+                        color: AppColors.textSecondary(ctx),
+                      ),
+                    ),
+                    Text(
+                      '${part.criticalStockLevel} Adet',
+                      style: ErpTheme.tabular(
+                        fontSize: 12,
+                        color: AppColors.textTertiary(ctx),
+                      ),
+                    ),
+                    ErpStatusBadge(
+                      label: isOut
+                          ? 'TÜKENDİ (0)'
+                          : 'Kritik (${part.stockQuantity})',
+                      color: isOut
+                          ? AppColors.dangerRed
+                          : AppColors.warningAmber,
+                    ),
+                    if (isAdmin)
+                      Text(
+                        currency.format(part.buyPrice),
+                        style: ErpTheme.tabular(
+                          fontSize: 12.5,
+                          color: AppColors.textSecondary(ctx),
+                        ),
+                      ),
+                    Text(
+                      currency.format(part.sellPrice),
+                      style: ErpTheme.tabular(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(ctx),
+                      ),
+                    ),
+                  ];
+                },
               ),
             );
           }
 
           return ListView.builder(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(14),
             itemCount: criticalParts.length,
             itemBuilder: (context, index) {
               final part = criticalParts[index];
-              final isOutOfStock = part.stockQuantity == 0;
-
-              return Card(
-                elevation: 2,
-                shape: RoundedRectangleBorder(
-                  side: BorderSide(
-                    color: isOutOfStock ? Colors.red[400]! : Colors.orange[300]!,
-                    width: 1,
-                  ),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: isOutOfStock ? Colors.red[100] : Colors.orange[100],
-                    child: Icon(
-                      isOutOfStock ? Icons.cancel : Icons.warning_amber,
-                      color: isOutOfStock ? Colors.red : Colors.orange[800],
-                    ),
-                  ),
-                  title: Text(
-                    part.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 4),
-                      Text(
-                        isOutOfStock ? 'STOK TÜKENDİ!' : 'Kalan Stok: ${part.stockQuantity}',
-                        style: TextStyle(
-                          color: isOutOfStock ? Colors.red : Colors.orange[800],
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Son Alış: ₺${part.buyPrice.toStringAsFixed(2)}',
-                        style: const TextStyle(color: Colors.blueGrey, fontSize: 13),
-                      ),
-                    ],
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => PartDetailPage(part: part)),
-                    );
-                  },
+              return ProductCard(
+                part: part,
+                showAdminPrice: isAdmin,
+                onPrintLabel: () =>
+                    PrintLabelBottomSheet.show(context, part: part),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => PartDetailPage(part: part)),
                 ),
               );
             },
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Hata: $e')),
+        error: (e, _) => StateFeedbackWidget.error(
+          error: e,
+          onRetry: () => ref.invalidate(criticalSparePartsProvider),
+        ),
       ),
     );
   }

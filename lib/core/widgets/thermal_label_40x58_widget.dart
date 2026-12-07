@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
-/// 40x58 mm Termal Barkod / Fiş Etiketi Strict (Katı) Tasarım Bileşeni
-/// 
-/// Düzen Kuralları:
-/// - Üstte ortalı ve bold 'ON-PAR'
-/// - Altında bir Row:
-///   - Sol Taraf (Expanded): Parça Adı, OEM Kodu, Uyumlu Araçlar (maxLines: 2, TextOverflow.ellipsis)
-///   - Sağ Taraf (Sabit 80x80): QR Kod alanı
-/// Böylece uzun parça veya araç bilgisi olsa bile metinler ASLA QR kodun üzerine taşmaz.
+import '../constants/app_colors.dart';
+import '../services/printer_service.dart';
+
+/// PalmX DXP-400 (203 DPI, 20–118 mm) Termal Etiket Canlı Önizleme Bileşeni
+/// Desteklenen ölçüler: 40×20 mm, 58×40 mm, 80×50 mm, 100×70 mm ve Özel mm
+/// Desteklenen barkod tipleri: 1D (Code128 / EAN-13) ve 2D (QR Karekod)
 class ThermalLabel40x58Widget extends StatelessWidget {
   final String partName;
   final String oemCode;
   final String compatibleVehicles;
   final String qrData;
+  final String? brand;
+  final String? location;
+  final double? sellPrice;
+  final bool showPrice;
+  final ThermalLabelTemplate template;
+  final ThermalLabelSpec? spec;
   final VoidCallback? onPrintPdf;
 
   const ThermalLabel40x58Widget({
@@ -21,79 +26,389 @@ class ThermalLabel40x58Widget extends StatelessWidget {
     required this.oemCode,
     required this.compatibleVehicles,
     required this.qrData,
+    this.brand,
+    this.location,
+    this.sellPrice,
+    this.showPrice = true,
+    this.template = ThermalLabelTemplate.roll58x40Code128,
+    this.spec,
     this.onPrintPdf,
   });
 
   @override
   Widget build(BuildContext context) {
+    final activeSpec = (spec ?? template.spec).clamped();
+    final currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+    final priceLabel = (showPrice && sellPrice != null && sellPrice! > 0)
+        ? currency.format(sellPrice)
+        : null;
+    final cleanBarcode = qrData.trim().isNotEmpty ? qrData.trim() : 'ONPAR-0';
+    final isEan = PrinterService.isValidEan13(cleanBarcode);
+    final isCompact = activeSpec.heightMm <= 26;
+    final isLargeBox = activeSpec.heightMm >= 48 && activeSpec.widthMm >= 72;
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 10 : 14,
+        vertical: isCompact ? 8 : 12,
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0C000000),
-            blurRadius: 10,
-            offset: Offset(0, 3),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFF94A3B8), width: 1.2),
       ),
-      child: Column(
+      child: activeSpec.symbology == LabelSymbology.qr2D
+          ? _buildQrLayout(
+              cleanBarcode: cleanBarcode,
+              priceLabel: priceLabel,
+              isCompact: isCompact,
+              isLargeBox: isLargeBox,
+            )
+          : _build1DBarcodeLayout(
+              cleanBarcode: cleanBarcode,
+              priceLabel: priceLabel,
+              isEan: isEan,
+              isCompact: isCompact,
+              isLargeBox: isLargeBox,
+            ),
+    );
+  }
+
+  Widget _build1DBarcodeLayout({
+    required String cleanBarcode,
+    required String? priceLabel,
+    required bool isEan,
+    required bool isCompact,
+    required bool isLargeBox,
+  }) {
+    if (isCompact) {
+      return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 1. Üstte ortalı ve bold 'ON-PAR'
-          const Center(
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  partName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              if (priceLabel != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  priceLabel,
+                  style: const TextStyle(
+                    fontFamily: 'Consolas',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'OEM: ${oemCode.isNotEmpty ? oemCode : "-"}${location != null && location!.trim().isNotEmpty ? " • ${location!.trim()}" : ""}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10,
+              fontFamily: 'Consolas',
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF334155),
+            ),
+          ),
+          const SizedBox(height: 5),
+          SizedBox(
+            height: 24,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _DeterministicBarcodeBarsPainter(cleanBarcode),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Center(
             child: Text(
-              'ON-PAR',
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 15,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2.0,
+              cleanBarcode,
+              style: const TextStyle(
+                fontFamily: 'Consolas',
+                fontSize: 9.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.1,
                 color: Color(0xFF0F172A),
               ),
             ),
           ),
-          const SizedBox(height: 8),
+        ],
+      );
+    }
 
-          // 2. Altına bir Row koy
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final metaParts = <String>[
+      if (brand != null && brand!.trim().isNotEmpty) brand!.trim(),
+      if (location != null && location!.trim().isNotEmpty)
+        'Raf: ${location!.trim()}',
+    ];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              isLargeBox
+                  ? 'ON-PAR OTOMOTİV YEDEK PARÇA'
+                  : 'ON-PAR OTOMOTİV',
+              style: TextStyle(
+                fontFamily: 'Consolas',
+                fontSize: isLargeBox ? 12 : 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.8,
+                color: const Color(0xFF0F172A),
+              ),
+            ),
+            if (priceLabel != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  border: Border.all(color: const Color(0xFF0F172A), width: 1.2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  priceLabel,
+                  style: const TextStyle(
+                    fontFamily: 'Consolas',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 5),
+          child: Divider(height: 1, thickness: 1, color: Color(0xFF0F172A)),
+        ),
+        Text(
+          partName,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: isLargeBox ? 14 : 12.5,
+            fontWeight: FontWeight.w800,
+            color: const Color(0xFF0F172A),
+            height: 1.2,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                'OEM: ${oemCode.isNotEmpty ? oemCode : "-"}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontFamily: 'Consolas',
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1E293B),
+                ),
+              ),
+            ),
+            if (metaParts.isNotEmpty)
+              Text(
+                metaParts.join(' • '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF334155),
+                ),
+              ),
+          ],
+        ),
+        if (isLargeBox) ...[
+          const SizedBox(height: 3),
+          Text(
+            'Uyumlu Araçlar: ${compatibleVehicles.isNotEmpty ? compatibleVehicles : "Genel"}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569)),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
             children: [
-              // Row'un sol tarafına (Expanded içine) Parça Adı, OEM Kodu ve Uyumlu Araçlar
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      partName,
-                      maxLines: 2,
+              SizedBox(
+                height: isLargeBox ? 40 : 32,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: _DeterministicBarcodeBarsPainter(cleanBarcode),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      cleanBarcode,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 12.5,
+                        fontFamily: 'Consolas',
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
+                        letterSpacing: 1.4,
                         color: Color(0xFF0F172A),
-                        height: 1.2,
                       ),
                     ),
-                    const SizedBox(height: 5),
-                    Text(
-                      'OEM: ${oemCode.isNotEmpty ? oemCode : "-"}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppColors.corporateNavy.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      isEan ? 'EAN-13' : 'CODE-128',
                       style: const TextStyle(
-                        fontSize: 11,
-                        fontFamily: 'monospace',
-                        fontWeight: FontWeight.w600,
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
                         color: Color(0xFF334155),
                       ),
                     ),
-                    const SizedBox(height: 4),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQrLayout({
+    required String cleanBarcode,
+    required String? priceLabel,
+    required bool isCompact,
+    required bool isLargeBox,
+  }) {
+    final qrBoxSize = isCompact ? 50.0 : (isLargeBox ? 92.0 : 76.0);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!isCompact) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'ON-PAR OTOMOTİV',
+                style: TextStyle(
+                  fontFamily: 'Consolas',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.1,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              if (priceLabel != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    border:
+                        Border.all(color: const Color(0xFF0F172A), width: 1.2),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    priceLabel,
+                    style: const TextStyle(
+                      fontFamily: 'Consolas',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 5),
+            child: Divider(height: 1, thickness: 1, color: Color(0xFF0F172A)),
+          ),
+        ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    partName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: isCompact ? 11 : 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF0F172A),
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'OEM: ${oemCode.isNotEmpty ? oemCode : "-"}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontFamily: 'Consolas',
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                  if (isCompact && priceLabel != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      priceLabel,
+                      style: const TextStyle(
+                        fontFamily: 'Consolas',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ],
+                  if (!isCompact) ...[
+                    const SizedBox(height: 3),
                     Text(
                       'Araç: ${compatibleVehicles.isNotEmpty ? compatibleVehicles : "Genel"}',
                       maxLines: 2,
@@ -105,32 +420,71 @@ class ThermalLabel40x58Widget extends StatelessWidget {
                       ),
                     ),
                   ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: qrBoxSize,
+              height: qrBoxSize,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFFCBD5E1), width: 1),
+              ),
+              child: Center(
+                child: Icon(
+                  Icons.qr_code_2_rounded,
+                  size: qrBoxSize - 10,
+                  color: const Color(0xFF0F172A),
                 ),
               ),
-              const SizedBox(width: 10),
-
-              // Row'un en sağ tarafına ise sabit 80x80 boyutunda QR kodu hizala
-              Container(
-                width: 80,
-                height: 80,
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFCBD5E1), width: 1),
-                ),
-                child: const Center(
-                  child: Icon(
-                    Icons.qr_code_2_rounded,
-                    size: 70,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+            ),
+          ],
+        ),
+      ],
     );
+  }
+}
+
+/// Önizleme ekranında gerçekçi Code128 bar deseni çizen hafif vektör ressamı
+class _DeterministicBarcodeBarsPainter extends CustomPainter {
+  final String data;
+  const _DeterministicBarcodeBarsPainter(this.data);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF0F172A)
+      ..style = PaintingStyle.fill;
+
+    final modules = <int>[2, 1, 1, 2, 1, 2];
+    for (int i = 0; i < data.length; i++) {
+      final code = data.codeUnitAt(i);
+      modules.add((code % 3) + 1);
+      modules.add(((code >> 2) % 2) + 1);
+      modules.add(((code >> 4) % 3) + 1);
+      modules.add(((code >> 1) % 2) + 1);
+    }
+    modules.addAll(const [2, 1, 2, 1, 1, 2]);
+
+    final totalUnits = modules.fold<int>(0, (s, v) => s + v);
+    if (totalUnits <= 0) return;
+
+    final unitWidth = size.width / totalUnits;
+    double x = 0;
+    for (int i = 0; i < modules.length; i++) {
+      final w = modules[i] * unitWidth;
+      if (i.isEven) {
+        canvas.drawRect(Rect.fromLTWH(x, 0, w, size.height), paint);
+      }
+      x += w;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DeterministicBarcodeBarsPainter oldDelegate) {
+    return oldDelegate.data != data;
   }
 }

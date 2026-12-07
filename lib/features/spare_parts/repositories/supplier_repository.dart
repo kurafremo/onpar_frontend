@@ -2,8 +2,10 @@ import 'package:dio/dio.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/supplier_model.dart';
+import '../models/supplier_transaction_model.dart';
+import '../models/spare_part_model.dart';
 
-/// Tedarikçi Veri Deposu (/api/suppliers/ rotaları ile tam uyumlu)
+/// Kurumsal Tedarikçi Veri Deposu (Cari Hesap, Bakiye, Ekstre ve Parça Yönetimi)
 class SupplierRepository {
   SupplierRepository();
 
@@ -33,35 +35,62 @@ class SupplierRepository {
     return suppliers;
   }
 
-  Future<List<Supplier>> getSuppliers() async {
+  /// Tüm aktif tedarikçileri ve güncel cari bakiyelerini getirir
+  Future<List<Supplier>> getSuppliers({String? search}) async {
     try {
       Response response;
+      final queryParams = (search != null && search.trim().isNotEmpty)
+          ? {'search': search.trim()}
+          : null;
+
       try {
-        response = await dioClient.get('/api/suppliers');
+        response = await dioClient.get('/api/suppliers', queryParameters: queryParams);
       } on DioException catch (e) {
         if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          response = await dioClient.get('/suppliers');
+          response = await dioClient.get('/suppliers', queryParameters: queryParams);
         } else {
           rethrow;
         }
       }
       return _parseSuppliersList(response.data);
     } catch (e) {
-      throw Exception('Tedarikçi listesi yüklenemedi: $e');
+      throw Exception('Tedarikçi listesi yüklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
-  Future<void> addSupplier(Supplier supplier) async {
+  /// Belirli bir tedarikçinin güncel detayını ve bakiyesini döner
+  Future<Supplier> getSupplierById(dynamic id) async {
     try {
+      Response response;
       try {
-        await dioClient.post('/api/suppliers', data: supplier.toJson());
+        response = await dioClient.get('/api/suppliers/$id');
       } on DioException catch (e) {
         if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          await dioClient.post('/suppliers', data: supplier.toJson());
+          response = await dioClient.get('/suppliers/$id');
         } else {
           rethrow;
         }
       }
+      return Supplier.fromJson(Map<String, dynamic>.from(response.data));
+    } catch (e) {
+      throw Exception('Tedarikçi bilgisi yüklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    }
+  }
+
+  /// Yeni tedarikçi ekler
+  Future<Supplier> addSupplier(Supplier supplier) async {
+    try {
+      Response response;
+      try {
+        response = await dioClient.post('/api/suppliers', data: supplier.toJson());
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
+          response = await dioClient.post('/suppliers', data: supplier.toJson());
+        } else {
+          rethrow;
+        }
+      }
+      return Supplier.fromJson(Map<String, dynamic>.from(response.data));
     } on DioException catch (e) {
       throw Exception('Tedarikçi eklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
@@ -69,18 +98,21 @@ class SupplierRepository {
     }
   }
 
-  Future<void> updateSupplier(Supplier supplier) async {
+  /// Tedarikçi bilgilerini günceller
+  Future<Supplier> updateSupplier(Supplier supplier) async {
     try {
       if (supplier.id == null) throw Exception("Güncellenecek tedarikçi ID'si eksik!");
+      Response response;
       try {
-        await dioClient.put('/api/suppliers/${supplier.id}', data: supplier.toJson());
+        response = await dioClient.put('/api/suppliers/${supplier.id}', data: supplier.toJson());
       } on DioException catch (e) {
         if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          await dioClient.put('/suppliers/${supplier.id}', data: supplier.toJson());
+          response = await dioClient.put('/suppliers/${supplier.id}', data: supplier.toJson());
         } else {
           rethrow;
         }
       }
+      return Supplier.fromJson(Map<String, dynamic>.from(response.data));
     } on DioException catch (e) {
       throw Exception('Güncelleme hatası: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
@@ -88,7 +120,8 @@ class SupplierRepository {
     }
   }
 
-  Future<void> deleteSupplier(String id) async {
+  /// Tedarikçiyi güvenli bir şekilde arşivler/siler (Soft-Delete)
+  Future<void> deleteSupplier(dynamic id) async {
     try {
       try {
         await dioClient.delete('/api/suppliers/$id');
@@ -103,6 +136,131 @@ class SupplierRepository {
       throw Exception('Silme işlemi başarısız: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
       throw Exception('Ağ hatası: $e');
+    }
+  }
+
+  /// Tedarikçi Cari Hareketi Ekleme (Ödeme Yap / Tediye, Mal Alımı, İade)
+  Future<Map<String, dynamic>> addTransaction({
+    required dynamic supplierId,
+    required double amount,
+    required String transactionType, // 'ODEME', 'MAL_ALIMI', 'IADE', 'DEVIR'
+    String paymentMethod = 'Nakit', // 'Havale/EFT', 'Nakit', 'Kredi Kartı', 'Çek/Senet'
+    String? documentNo,
+    String? description,
+  }) async {
+    try {
+      final payload = {
+        'transaction_type': transactionType,
+        'amount': amount,
+        'payment_method': paymentMethod,
+        if (documentNo != null && documentNo.isNotEmpty) 'document_no': documentNo,
+        if (description != null && description.isNotEmpty) 'description': description,
+      };
+
+      Response response;
+      try {
+        response = await dioClient.post(
+          '/api/suppliers/$supplierId/transaction',
+          data: payload,
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
+          response = await dioClient.post(
+            '/suppliers/$supplierId/transaction',
+            data: payload,
+          );
+        } else {
+          rethrow;
+        }
+      }
+      return Map<String, dynamic>.from(response.data);
+    } on DioException catch (e) {
+      throw Exception('Hareket kaydedilemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    } catch (e) {
+      throw Exception('İşlem hatası: $e');
+    }
+  }
+
+  /// Tedarikçi Cari Ekstre ve Hesap Hareketlerini Getirir
+  Future<SupplierHistorySummary> getSupplierHistory(dynamic supplierId) async {
+    try {
+      Response response;
+      try {
+        response = await dioClient.get('/api/suppliers/$supplierId/history');
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
+          response = await dioClient.get('/suppliers/$supplierId/history');
+        } else {
+          rethrow;
+        }
+      }
+      return SupplierHistorySummary.fromJson(Map<String, dynamic>.from(response.data));
+    } on DioException catch (e) {
+      throw Exception('Hesap ekstresi yüklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    } catch (e) {
+      throw Exception('Ekstre hatası: $e');
+    }
+  }
+
+  /// Bu tedarikçiye bağlı yedek parçaları getirir
+  Future<List<SparePart>> getSupplierParts(dynamic supplierId) async {
+    try {
+      Response response;
+      try {
+        response = await dioClient.get('/api/suppliers/$supplierId/parts');
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
+          response = await dioClient.get('/suppliers/$supplierId/parts');
+        } else {
+          rethrow;
+        }
+      }
+      final list = (response.data is List) ? response.data as List : [];
+      return list.map((e) => SparePart.fromJson(Map<String, dynamic>.from(e))).toList();
+    } on DioException catch (e) {
+      throw Exception('Tedarikçi parçaları yüklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    } catch (e) {
+      throw Exception('Parça sorgulama hatası: $e');
+    }
+  }
+
+  /// Tedarikçiden Hızlı Mal / Stok Kabulü (Stoğu artırır ve cariye işler)
+  Future<Map<String, dynamic>> stockIn({
+    required dynamic supplierId,
+    required List<Map<String, dynamic>> items,
+    String? documentNo,
+    String paymentMethod = 'Açık Hesap',
+    String? description,
+  }) async {
+    try {
+      final payload = {
+        'items': items,
+        if (documentNo != null && documentNo.isNotEmpty) 'document_no': documentNo,
+        'payment_method': paymentMethod,
+        if (description != null && description.isNotEmpty) 'description': description,
+      };
+
+      Response response;
+      try {
+        response = await dioClient.post(
+          '/api/suppliers/$supplierId/stock-in',
+          data: payload,
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
+          response = await dioClient.post(
+            '/suppliers/$supplierId/stock-in',
+            data: payload,
+          );
+        } else {
+          rethrow;
+        }
+      }
+      return Map<String, dynamic>.from(response.data);
+    } on DioException catch (e) {
+      throw Exception('Mal kabulü kaydedilemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    } catch (e) {
+      throw Exception('Mal kabul hatası: $e');
     }
   }
 }

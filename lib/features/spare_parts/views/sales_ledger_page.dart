@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -6,17 +7,21 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../models/sale_record_model.dart';
 import '../providers/spare_part_provider.dart';
 import '../providers/auth_provider.dart';
+import 'receipt_detail_page.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/csv_export_service.dart';
+import '../../../core/theme/erp_theme.dart';
+import '../../../core/utils/plate_utils.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/erp_pdf_preview_page.dart';
+import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../../../core/network/dio_error_handler.dart';
 
-// --- GÜNLÜK FİLTRELEME ---
 class LedgerDateNotifier extends Notifier<DateTime> {
   @override
   DateTime build() => DateTime.now();
@@ -27,12 +32,38 @@ final ledgerDateProvider = NotifierProvider<LedgerDateNotifier, DateTime>(() {
   return LedgerDateNotifier();
 });
 
+/// Satış defteri plaka filtresi (normalize: `34ABC123`; boş = filtre yok).
+class LedgerPlateFilterNotifier extends Notifier<String> {
+  @override
+  String build() => '';
+  void setPlate(String plate) => state = PlateUtils.normalize(plate);
+}
+
+final ledgerPlateFilterProvider =
+    NotifierProvider<LedgerPlateFilterNotifier, String>(
+  LedgerPlateFilterNotifier.new,
+);
+
 final dailyLedgerSalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((
   ref,
 ) async {
   final selectedDate = ref.watch(ledgerDateProvider);
+  final plate = ref.watch(ledgerPlateFilterProvider);
+  final role = ref.watch(userRoleProvider).value;
+  final isAdmin = role == 'admin' || role == 'patron';
   final repository = ref.read(sparePartRepositoryProvider);
-  final allSales = await repository.getSalesHistory();
+
+  // Plaka filtresi sunucu tarafında (GET /api/sales/history?plate=) yapılır.
+  // Yönetici için tüm tarihler (araç geçmişi), çalışan için yine yalnız seçili gün.
+  final allSales = plate.isEmpty
+      ? await repository.getSalesHistory()
+      : await repository.getSalesHistory(plate: plate, limit: 500);
+
+  if (plate.isNotEmpty && isAdmin) {
+    final list = allSales.where((s) => s.createdAt != null).toList()
+      ..sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
+    return list;
+  }
 
   final startOfDay = DateTime(
     selectedDate.year,
@@ -64,24 +95,76 @@ class SalesLedgerPage extends ConsumerStatefulWidget {
 class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
   bool _isGeneratingPdf = false;
   final currencyFormat = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+  late final TextEditingController _plateFilterCtrl = TextEditingController(
+    text: PlateUtils.display(ref.read(ledgerPlateFilterProvider)),
+  );
+  Timer? _plateDebounce;
 
-  // --- SENİOR DOKUNUŞU: Çökmeye Karşı %100 ZIRHLI Takvim Mimarisi ---
-  void _selectDateCupertino(BuildContext context, WidgetRef ref, bool isAdmin) {
-    // 1. ÇALIŞAN KONTROLÜ: Çalışan geçmişi göremez, tıklarsa şık bir uyarı verip kesiyoruz.
-    if (!isAdmin) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Çalışan yetkisiyle sadece bugünün kayıtlarını görüntüleyebilirsiniz.',
-          ),
-          backgroundColor: Colors.orange,
-          duration: Duration(seconds: 3),
+  @override
+  void dispose() {
+    _plateDebounce?.cancel();
+    _plateFilterCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onPlateFilterChanged(String value) {
+    _plateDebounce?.cancel();
+    _plateDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) {
+        ref.read(ledgerPlateFilterProvider.notifier).setPlate(value);
+      }
+    });
+  }
+
+  Widget _buildPlateFilterField(BuildContext context, bool isAdmin) {
+    final active = ref.watch(ledgerPlateFilterProvider).isNotEmpty;
+    return SizedBox(
+      width: 230,
+      child: TextField(
+        controller: _plateFilterCtrl,
+        inputFormatters: const [PlateTextInputFormatter()],
+        textCapitalization: TextCapitalization.characters,
+        onChanged: _onPlateFilterChanged,
+        onSubmitted: (v) {
+          _plateDebounce?.cancel();
+          ref.read(ledgerPlateFilterProvider.notifier).setPlate(v);
+        },
+        style: ErpTheme.tabular(
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+          fontFamily: 'Consolas',
+          color: AppColors.textPrimary(context),
         ),
+        decoration: InputDecoration(
+          isDense: true,
+          labelText: isAdmin ? 'Plakaya göre (tüm tarihler)' : 'Plakaya göre',
+          hintText: '34 ABC 123',
+          prefixIcon: const Icon(Icons.directions_car_outlined, size: 18),
+          suffixIcon: active
+              ? IconButton(
+                  tooltip: 'Plaka filtresini temizle',
+                  icon: const Icon(Icons.clear_rounded, size: 16),
+                  onPressed: () {
+                    _plateDebounce?.cancel();
+                    _plateFilterCtrl.clear();
+                    ref.read(ledgerPlateFilterProvider.notifier).setPlate('');
+                  },
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  void _selectDateCupertino(BuildContext context, WidgetRef ref, bool isAdmin) {
+    if (!isAdmin) {
+      AppSnackBar.showWarning(
+        context,
+        'Çalışan yetkisiyle sadece bugünün kayıtlarını görüntüleyebilirsiniz.',
       );
       return;
     }
 
-    // 2. PATRON KONTROLÜ: Saatleri ve milisaniyeleri temizle
     final currentDate = ref.read(ledgerDateProvider);
     final now = DateTime.now();
 
@@ -93,16 +176,29 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     final cleanMax = DateTime(now.year, now.month, now.day);
     final cleanMin = DateTime(2020, 1, 1);
 
-    // MUTLAK ÇÖZÜM: Çark dönerken bu yerel değişken güncellenecek, Riverpod tetiklenmeyecek!
     DateTime selectedTmpDate = cleanCurrent.isAfter(cleanMax)
         ? cleanMax
         : cleanCurrent;
+
+    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      showDatePicker(
+        context: context,
+        initialDate: selectedTmpDate,
+        firstDate: cleanMin,
+        lastDate: cleanMax,
+      ).then((picked) {
+        if (picked != null && mounted) {
+          ref.read(ledgerDateProvider.notifier).setDate(picked);
+        }
+      });
+      return;
+    }
 
     showCupertinoModalPopup(
       context: context,
       builder: (BuildContext modalContext) => Container(
         height: 300,
-        color: Colors.white,
+        color: AppColors.surface(context),
         child: SafeArea(
           top: false,
           child: Column(
@@ -114,7 +210,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                     child: const Text(
                       'İptal',
                       style: TextStyle(
-                        color: Colors.red,
+                        color: AppColors.dangerRed,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -124,16 +220,15 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                     child: const Text(
                       'Tamam',
                       style: TextStyle(
-                        color: Colors.blue,
+                        color: AppColors.accentBlue,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     onPressed: () {
-                      // KULLANICI ONAYLADI: Riverpod'u şimdi tek bir seferde güncelliyoruz!
                       ref
                           .read(ledgerDateProvider.notifier)
                           .setDate(selectedTmpDate);
-                      Navigator.pop(modalContext); // Güvenli şekilde kapat
+                      Navigator.pop(modalContext);
                     },
                   ),
                 ],
@@ -145,7 +240,6 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                   minimumDate: cleanMin,
                   maximumDate: cleanMax,
                   onDateTimeChanged: (DateTime newDate) {
-                    // Çark dönerken SADECE yerel değişkeni değiştir, arkadaki ekranı rebuild etme!
                     selectedTmpDate = newDate;
                   },
                 ),
@@ -160,62 +254,70 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
   void _deleteSaleRecord(SaleRecord sale) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         title: const Text(
           'Satışı İptal Et',
-          style: TextStyle(color: Colors.red),
+          style: TextStyle(color: AppColors.dangerRed),
         ),
         content: Text(
           'DİKKAT: "${sale.partName}" adlı satışı iptal ederseniz, satılan ${sale.quantity} adet ürün STOĞA GERİ EKLENECEKTİR.\n\nEmin misiniz?',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç', style: TextStyle(color: Colors.grey)),
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Vazgeç'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.dangerRed,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () async {
-              Navigator.pop(context);
+              Navigator.pop(dialogCtx);
               try {
                 await ref.read(sparePartsProvider.notifier).deleteSale(sale);
-                if (mounted) {
-                  ref.invalidate(dailyLedgerSalesProvider);
-                  AppSnackBar.showSuccess(
-                    context,
-                    'Satış iptal edildi ve stok iade edildi.',
-                  );
-                }
+                if (!mounted) return;
+                ref.invalidate(dailyLedgerSalesProvider);
+                AppSnackBar.showSuccess(
+                  context,
+                  'Satış iptal edildi ve stok iade edildi.',
+                );
               } catch (e) {
-                if (mounted) {
-                  AppSnackBar.showError(
-                    context,
-                    'Satış iptal edilemedi: ${DioErrorHandler.getErrorMessage(e)}',
-                  );
-                }
+                if (!mounted) return;
+                AppSnackBar.showError(
+                  context,
+                  'Satış iptal edilemedi: ${DioErrorHandler.getErrorMessage(e)}',
+                );
               }
             },
-            child: const Text(
-              'Evet, Sil',
-              style: TextStyle(color: Colors.white),
-            ),
+            child: const Text('Evet, İptal Et'),
           ),
         ],
       ),
     );
   }
 
-  // --- YERİNDE DÜZENLEME MODALI (IN-PLACE EDIT) ---
   void _showEditSaleModal(SaleRecord sale) {
     final qtyCtrl = TextEditingController(text: sale.quantity.toString());
     final priceCtrl = TextEditingController(text: sale.unitPrice.toString());
     final buyerCtrl = TextEditingController(text: sale.buyerName);
     final plateCtrl = TextEditingController(text: sale.vehiclePlate);
     final notesCtrl = TextEditingController(text: sale.notes);
-    
-    // PROFESYONEL ÇÖZÜM: Mevcut ödeme türünü yakala, listede yoksa varsayılan 'Nakit' yap
-    String selectedPaymentMethod = ['Nakit', 'Kredi Kartı', 'Havale'].contains(sale.paymentMethod) 
-        ? sale.paymentMethod 
+
+    final paymentOptions = <String>[
+      'Nakit',
+      'Kredi Kartı',
+      'Havale',
+      'Havale/EFT',
+      if (sale.customerId != null || sale.paymentMethod == 'Açık Hesap')
+        'Açık Hesap',
+    ];
+    if (!paymentOptions.contains(sale.paymentMethod) &&
+        sale.paymentMethod.isNotEmpty) {
+      paymentOptions.add(sale.paymentMethod);
+    }
+    String selectedPaymentMethod = paymentOptions.contains(sale.paymentMethod)
+        ? sale.paymentMethod
         : 'Nakit';
 
     bool isSaving = false;
@@ -223,202 +325,202 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
+      constraints: const BoxConstraints(maxWidth: 560),
+      backgroundColor: AppColors.surface(context),
+      builder: (modalCtx) {
         return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setState) {
+          builder: (BuildContext sheetContext, StateSetter setSheetState) {
             return Padding(
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
-                left: 24,
-                right: 24,
-                top: 24,
+                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
+                left: 20,
+                right: 20,
+                top: 18,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Satışı Düzenle',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.corporateNavy,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Satışı Düzenle',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary(sheetContext),
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ],
-                  ),
-                  const Divider(),
-                  Text(
-                    sale.partName ?? 'Ürün',
-                    style: const TextStyle(
-                      color: AppColors.corporateNavy,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: () => Navigator.pop(modalCtx),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildTextField(
-                          qtyCtrl,
-                          'Adet',
-                          Icons.numbers,
-                          isNumber: true,
-                        ),
+                    Divider(color: AppColors.border(sheetContext)),
+                    const SizedBox(height: 8),
+                    Text(
+                      sale.partName ?? 'Ürün',
+                      style: TextStyle(
+                        color: AppColors.textPrimary(sheetContext),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _buildTextField(
-                          priceCtrl,
-                          'Birim Fiyat',
-                          Icons.attach_money,
-                          isNumber: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildTextField(
-                          buyerCtrl,
-                          'Müşteri',
-                          Icons.person,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _buildTextField(
-                          plateCtrl,
-                          'Plaka',
-                          Icons.pin_drop,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _buildTextField(notesCtrl, 'Notlar', Icons.note_alt),
-                  const SizedBox(height: 12),
-                  
-                  // YENİ EKLENEN KISIM: Ödeme Yöntemi Dropdown'u
-                  DropdownButtonFormField<String>(
-                    value: selectedPaymentMethod,
-                    decoration: InputDecoration(
-                      labelText: 'Ödeme Yöntemi',
-                      labelStyle: const TextStyle(color: AppColors.textDark),
-                      prefixIcon: const Icon(Icons.payment, size: 20, color: AppColors.corporateNavy),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: Colors.grey.shade200),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: AppColors.corporateNavy),
-                      ),
-                      isDense: true,
                     ),
-                    items: ['Nakit', 'Kredi Kartı', 'Havale'].map((String method) {
-                      return DropdownMenuItem(value: method, child: Text(method));
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => selectedPaymentMethod = val);
-                      }
-                    },
-                  ),
-
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.corporateNavy,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildTextField(
+                            qtyCtrl,
+                            'Adet',
+                            Icons.numbers_rounded,
+                            isNumber: true,
+                          ),
                         ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildTextField(
+                            priceCtrl,
+                            'Birim Fiyat (₺)',
+                            Icons.payments_outlined,
+                            isNumber: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildTextField(
+                            buyerCtrl,
+                            'Müşteri',
+                            Icons.person_outline,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildTextField(
+                            plateCtrl,
+                            'Plaka',
+                            Icons.directions_car_outlined,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _buildTextField(notesCtrl, 'Notlar', Icons.notes_rounded),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedPaymentMethod,
+                      decoration: const InputDecoration(
+                        labelText: 'Ödeme Yöntemi',
+                        prefixIcon: Icon(Icons.payment_outlined, size: 18),
                       ),
-                      onPressed: isSaving
-                          ? null
-                          : () async {
-                              setState(() => isSaving = true);
-                              try {
-                                final newQty = int.tryParse(qtyCtrl.text) ?? sale.quantity;
-                                final newPrice = double.tryParse(priceCtrl.text) ?? sale.unitPrice;
-
-                                final updatedRecord = SaleRecord(
-                                  id: sale.id,
-                                  partId: sale.partId,
-                                  partName: sale.partName,
-                                  quantity: newQty,
-                                  unitPrice: newPrice,
-                                  totalPrice: newQty * newPrice,
-                                  buyerName: buyerCtrl.text.trim(),
-                                  companyName: sale.companyName,
-                                  vehiclePlate: plateCtrl.text.trim(),
-                                  vehicleBrandModel: sale.vehicleBrandModel,
-                                  notes: notesCtrl.text.trim(),
-                                  paymentMethod: selectedPaymentMethod, // YENİ: Seçilen ödeme yöntemini backend'e iletiyoruz
-                                  createdAt: sale.createdAt,
+                      items: paymentOptions.map((String method) {
+                        return DropdownMenuItem(
+                          value: method,
+                          child: Text(method),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setSheetState(() => selectedPaymentMethod = val);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: ElevatedButton(
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final newQty = int.tryParse(qtyCtrl.text.trim());
+                                final newPrice = double.tryParse(
+                                  priceCtrl.text.replaceAll(',', '.').trim(),
                                 );
-
-                                await ref
-                                    .read(sparePartsProvider.notifier)
-                                    .updateExistingSale(
-                                      sale.id!.toString(),
-                                      updatedRecord,
-                                    );
-
-                                if (context.mounted) {
-                                  ref.invalidate(dailyLedgerSalesProvider);
-                                  Navigator.pop(context);
-                                  AppSnackBar.showSuccess(
-                                    context,
-                                    'Satış başarıyla güncellendi!',
-                                  );
-                                }
-                              } catch (e) {
-                                if (context.mounted) {
+                                if (newQty == null || newQty <= 0) {
                                   AppSnackBar.showError(
                                     context,
-                                    'Güncelleme başarısız: ${DioErrorHandler.getErrorMessage(e)}',
+                                    'Adet en az 1 olmalıdır.',
                                   );
+                                  return;
                                 }
-                              } finally {
-                                if (context.mounted) {
-                                  setState(() => isSaving = false);
+                                if (newPrice == null || newPrice < 0) {
+                                  AppSnackBar.showError(
+                                    context,
+                                    'Geçerli bir birim fiyat giriniz.',
+                                  );
+                                  return;
                                 }
-                              }
-                            },
-                      child: isSaving
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text(
-                              'KAYDET',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
+                                setSheetState(() => isSaving = true);
+                                try {
+                                  final updatedRecord = SaleRecord(
+                                    id: sale.id,
+                                    partId: sale.partId,
+                                    partName: sale.partName,
+                                    quantity: newQty,
+                                    unitPrice: newPrice,
+                                    totalPrice: newQty * newPrice,
+                                    buyerName: buyerCtrl.text.trim(),
+                                    companyName: sale.companyName,
+                                    vehiclePlate: plateCtrl.text.trim(),
+                                    vehicleBrandModel: sale.vehicleBrandModel,
+                                    notes: notesCtrl.text.trim(),
+                                    paymentMethod: selectedPaymentMethod,
+                                    customerId: sale.customerId,
+                                    createdAt: sale.createdAt,
+                                  );
+
+                                  await ref
+                                      .read(sparePartsProvider.notifier)
+                                      .updateExistingSale(
+                                        sale.id!.toString(),
+                                        updatedRecord,
+                                      );
+
+                                  if (modalCtx.mounted) {
+                                    Navigator.pop(modalCtx);
+                                  }
+                                  if (mounted) {
+                                    ref.invalidate(dailyLedgerSalesProvider);
+                                    AppSnackBar.showSuccess(
+                                      context,
+                                      'Satış başarıyla güncellendi!',
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    AppSnackBar.showError(
+                                      context,
+                                      'Güncelleme başarısız: ${DioErrorHandler.getErrorMessage(e)}',
+                                    );
+                                  }
+                                } finally {
+                                  if (modalCtx.mounted) {
+                                    setSheetState(() => isSaving = false);
+                                  }
+                                }
+                              },
+                        child: isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('KAYDET'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 24),
-                ],
+                  ],
+                ),
               ),
             );
           },
@@ -436,25 +538,17 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     return TextField(
       controller: controller,
       keyboardType: isNumber ? TextInputType.number : TextInputType.text,
+      style: TextStyle(
+        fontSize: 13.5,
+        fontFeatures: isNumber ? ErpTheme.tabularFigures : null,
+      ),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(color: AppColors.textDark),
-        prefixIcon: Icon(icon, size: 20, color: AppColors.corporateNavy),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.grey.shade200),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.corporateNavy),
-        ),
-        isDense: true,
+        prefixIcon: Icon(icon, size: 18),
       ),
     );
   }
 
-  // --- PDF İNDİRME ---
   Future<void> _handlePdfAction(
     List<SaleRecord> sales,
     DateTime selectedDate,
@@ -462,14 +556,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     required bool isShare,
   }) async {
     setState(() => _isGeneratingPdf = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          isShare ? 'Paylaşım hazırlanıyor...' : 'PDF İndiriliyor...',
-        ),
-        backgroundColor: Colors.blueGrey,
-        duration: const Duration(seconds: 2),
-      ),
+    AppSnackBar.showInfo(
+      context,
+      isShare ? 'Paylaşım hazırlanıyor...' : 'PDF indiriliyor...',
     );
 
     try {
@@ -489,12 +578,14 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
         ],
       ];
 
-      for (var sale in sales) {
+      for (final sale in sales) {
         final localDate = sale.createdAt?.toLocal();
         final timeString = localDate != null
             ? DateFormat('HH:mm').format(localDate)
             : '-';
-        final product = sale.partName ?? 'Bilinmeyen Ürün';
+        final product = sale.isTorosVirman
+            ? '[TOROS VİRMAN${sale.workOrderNumber != null ? ' #${sale.workOrderNumber}' : ''}] ${sale.partName ?? 'Bilinmeyen Ürün'}'
+            : (sale.partName ?? 'Bilinmeyen Ürün');
         final customerInfo = [
           sale.buyerName ?? '',
           sale.vehiclePlate ?? '',
@@ -506,7 +597,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
           sale.quantity.toString(),
           currencyFormat.format(sale.unitPrice),
           currencyFormat.format(sale.totalPrice),
-          customerInfo.isEmpty ? 'Peşin' : customerInfo,
+          customerInfo.isEmpty
+              ? (sale.isTorosVirman ? 'Toros İç Virman' : 'Peşin')
+              : customerInfo,
         ]);
       }
 
@@ -529,15 +622,15 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                           'ON-PAR OTOMOTİV',
                           style: pw.TextStyle(
                             font: fontBold,
-                            fontSize: 24,
-                            color: PdfColors.blueGrey800,
+                            fontSize: 22,
+                            color: PdfColors.blueGrey900,
                           ),
                         ),
                         pw.Text(
                           'Günlük Satış Defteri Raporu',
                           style: pw.TextStyle(
                             font: fontRegular,
-                            fontSize: 12,
+                            fontSize: 11,
                             color: PdfColors.grey700,
                           ),
                         ),
@@ -548,13 +641,13 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                       children: [
                         pw.Text(
                           'Tarih: $dateName',
-                          style: pw.TextStyle(font: fontBold, fontSize: 14),
+                          style: pw.TextStyle(font: fontBold, fontSize: 13),
                         ),
                         pw.Text(
                           'Toplam Ciro: ${currencyFormat.format(totalRevenue)}',
                           style: pw.TextStyle(
                             font: fontBold,
-                            fontSize: 14,
+                            fontSize: 13,
                             color: PdfColors.green800,
                           ),
                         ),
@@ -563,8 +656,8 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                   ],
                 ),
                 pw.SizedBox(height: 10),
-                pw.Divider(thickness: 2, color: PdfColors.blueGrey300),
-                pw.SizedBox(height: 20),
+                pw.Divider(thickness: 1.5, color: PdfColors.blueGrey300),
+                pw.SizedBox(height: 16),
               ],
             );
           },
@@ -579,7 +672,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                   color: PdfColors.white,
                 ),
                 headerDecoration: const pw.BoxDecoration(
-                  color: PdfColors.blueGrey800,
+                  color: PdfColors.blueGrey900,
                 ),
                 cellStyle: pw.TextStyle(font: fontRegular, fontSize: 9),
                 cellAlignment: pw.Alignment.centerLeft,
@@ -608,40 +701,59 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
       final safeDateStr = DateFormat('dd_MM_yyyy').format(selectedDate);
       final fileName = 'OnPar_Satis_Defteri_$safeDateStr.pdf';
 
-      if (isShare) {
+      if (isShare && !(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
         await Printing.sharePdf(bytes: bytes, filename: fileName);
-      } else {
-        Directory? directory;
-        if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-          directory = await getDownloadsDirectory();
-        } else {
-          directory = await getApplicationDocumentsDirectory();
-        }
-
-        if (directory != null) {
-          final file = File('${directory.path}/$fileName');
-          await file.writeAsBytes(bytes);
-          if (mounted)
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('PDF Başarıyla İndirildi:\n${file.path}'),
-                backgroundColor: Colors.green,
-                duration: const Duration(seconds: 4),
-              ),
-            );
-        }
+      } else if (mounted) {
+        await ErpPdfPreviewPage.show(
+          context,
+          title: 'On-Par Günlük Satış Defteri (${DateFormat('dd.MM.yyyy').format(selectedDate)})',
+          fileName: fileName,
+          pdfBytes: bytes,
+        );
       }
     } catch (e) {
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Hata oluştu: $e'),
-            backgroundColor: Colors.red,
-          ),
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          'Hata oluştu: ${DioErrorHandler.getErrorMessage(e)}',
         );
+      }
     } finally {
       if (mounted) setState(() => _isGeneratingPdf = false);
     }
+  }
+
+  Color _paymentColor(SaleRecord sale) {
+    if (sale.isTorosVirman) return AppColors.energeticOrange;
+    if (sale.paymentMethod == 'Nakit') return AppColors.successGreen;
+    if (sale.paymentMethod == 'Kredi Kartı') return AppColors.accentBlue;
+    return AppColors.energeticOrange;
+  }
+
+  void _openSaleReceiptDetail(SaleRecord clicked, List<SaleRecord> daySales) {
+    List<SaleRecord> groupedRecords = [clicked];
+    String receiptNo = 'FIS-${clicked.id ?? '0'}';
+
+    if (clicked.isTorosVirman && clicked.workOrderId != null) {
+      groupedRecords = daySales
+          .where(
+            (s) => s.isTorosVirman && s.workOrderId == clicked.workOrderId,
+          )
+          .toList();
+      if (groupedRecords.isEmpty) groupedRecords = [clicked];
+      receiptNo =
+          clicked.workOrderNumber ?? 'TOROS-WO-${clicked.workOrderId}';
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReceiptDetailPage(
+          receiptId: receiptNo,
+          records: groupedRecords,
+        ),
+      ),
+    );
   }
 
   @override
@@ -655,47 +767,97 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
 
     final roleAsync = ref.watch(userRoleProvider);
     final isAdmin = roleAsync.value == 'admin' || roleAsync.value == 'patron';
+    final isWide = MediaQuery.sizeOf(context).width >= 860;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
+      backgroundColor: AppColors.bg(context),
       appBar: AppBar(
-        title: const Text(
-          'Günlük Satış Defteri',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        centerTitle: true,
+        title: const Text('Günlük Satış Defteri'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Yenile',
+            onPressed: () => ref.invalidate(dailyLedgerSalesProvider),
+          ),
           if (isAdmin)
             salesAsync.maybeWhen(
               data: (sales) {
-                if (sales.isEmpty) return const SizedBox();
+                if (sales.isEmpty) return const SizedBox.shrink();
                 final total = sales.fold<double>(
                   0,
                   (sum, item) => sum + item.totalPrice,
                 );
                 if (_isGeneratingPdf) {
                   return const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16.0),
+                    padding: EdgeInsets.symmetric(horizontal: 14),
                     child: Center(
                       child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          color: AppColors.energeticOrange,
-                          strokeWidth: 2,
-                        ),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     ),
                   );
                 }
                 return Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
                       icon: const Icon(
-                        Icons.download_rounded,
-                        color: AppColors.corporateNavy,
+                        Icons.table_view_outlined,
+                        color: AppColors.successGreen,
                       ),
-                      tooltip: 'Cihaza İndir',
+                      tooltip: 'Excel / CSV Dışa Aktar',
+                      onPressed: () {
+                        final headers = [
+                          'Fiş No',
+                          'Tarih / Saat',
+                          'Parça Adı',
+                          'Adet',
+                          'Birim Fiyat (TL)',
+                          'Toplam Tutar (TL)',
+                          'Ödeme Yöntemi',
+                          'Müşteri / Plaka / Not',
+                        ];
+                        final rows = sales.map((s) {
+                          return [
+                            s.id ?? '',
+                            s.createdAt != null
+                                ? DateFormat('dd.MM.yyyy HH:mm')
+                                    .format(s.createdAt!.toLocal())
+                                : '',
+                            s.partName ?? '',
+                            s.quantity,
+                            s.unitPrice.toStringAsFixed(2),
+                            s.totalPrice.toStringAsFixed(2),
+                            s.paymentMethod,
+                            [
+                              if (s.buyerName != null &&
+                                  s.buyerName!.isNotEmpty)
+                                s.buyerName!,
+                              if (s.vehiclePlate != null &&
+                                  s.vehiclePlate!.isNotEmpty)
+                                s.vehiclePlate!,
+                              if (s.notes != null && s.notes!.isNotEmpty)
+                                s.notes!,
+                            ].join(' | '),
+                          ];
+                        }).toList();
+                        CsvExportService.exportAndNotify(
+                          context,
+                          baseFileName:
+                              'OnPar_Satis_Defteri_${DateFormat('yyyyMMdd').format(selectedDate)}',
+                          headers: headers,
+                          rows: rows,
+                        );
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.picture_as_pdf_outlined,
+                        color: AppColors.energeticOrange,
+                      ),
+                      tooltip: 'A4 PDF Önizle & Yazdır',
                       onPressed: () => _handlePdfAction(
                         sales,
                         selectedDate,
@@ -703,470 +865,538 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                         isShare: false,
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.share_rounded, color: AppColors.energeticOrange),
-                      tooltip: 'WP / Mail ile Paylaş',
-                      onPressed: () => _handlePdfAction(
-                        sales,
-                        selectedDate,
-                        total,
-                        isShare: true,
-                      ),
-                    ),
                   ],
                 );
               },
-              orElse: () => const SizedBox(),
+              orElse: () => const SizedBox.shrink(),
             ),
         ],
       ),
       body: Column(
         children: [
+          // KESKİN ENDÜSTRİYEL ÜST ÖZET VE TARİH SEÇİM BANDI (1px alt sınır)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.only(
-              top: 8,
-              bottom: 24,
-              left: 20,
-              right: 20,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: AppColors.corporateNavy,
-              borderRadius: const BorderRadius.only(
-                bottomLeft: Radius.circular(32),
-                bottomRight: Radius.circular(32),
+              color: AppColors.surface(context),
+              border: Border(
+                bottom: BorderSide(color: AppColors.border(context), width: 1),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.corporateNavy.withValues(alpha: 0.2),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
             ),
-            child: Column(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 10,
               children: [
-                InkWell(
-                  onTap: () => _selectDateCupertino(context, ref, isAdmin),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.15),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.calendar_month_rounded,
-                          color: AppColors.energeticOrange,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          formattedDate,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.arrow_drop_down_rounded,
-                          color: Colors.white70,
-                        ),
-                      ],
-                    ),
+                _buildPlateFilterField(context, isAdmin),
+                OutlinedButton.icon(
+                  onPressed: () => _selectDateCupertino(context, ref, isAdmin),
+                  icon: const Icon(
+                    Icons.calendar_today_outlined,
+                    size: 16,
+                    color: AppColors.energeticOrange,
                   ),
-                ),
-                const SizedBox(height: 24),
-
-                if (isAdmin)
-                  salesAsync.when(
-                    data: (sales) {
-                      final totalRevenue = sales.fold<double>(
-                        0,
-                        (sum, item) => sum + item.totalPrice,
-                      );
-                      return Column(
-                        children: [
-                          const Text(
-                            'Seçili Gün Cirosu',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            currencyFormat.format(totalRevenue),
-                            style: const TextStyle(
-                              color: AppColors.successGreen,
-                              fontSize: 36,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                    loading: () => const SizedBox(
-                      height: 50,
-                      child: Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.successGreen,
-                        ),
-                      ),
-                    ),
-                    error: (e, s) => InkWell(
-                      onTap: () => ref.refresh(dailyLedgerSalesProvider),
-                      child: Text(
-                        'Hesaplanamadı (Yenile)',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.7),
-                          fontSize: 14,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  const Column(
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        'Günün Satış Kayıtları',
-                        style: TextStyle(color: Colors.white54, fontSize: 16),
-                      ),
-                      SizedBox(height: 8),
-                      Text(
-                        'Kolay Gelsin!',
-                        style: TextStyle(
-                          color: AppColors.successGreen,
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1,
+                        (isAdmin && ref.watch(ledgerPlateFilterProvider).isNotEmpty)
+                            ? 'Tüm tarihler (plaka)'
+                            : formattedDate,
+                        style: ErpTheme.tabular(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: AppColors.textPrimary(context),
                         ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: AppColors.textTertiary(context),
                       ),
                     ],
                   ),
+                ),
+                salesAsync.maybeWhen(
+                  data: (sales) {
+                    final totalRevenue = sales.fold<double>(
+                      0,
+                      (sum, item) => sum + item.totalPrice,
+                    );
+                    final virmanRevenue = sales
+                        .where((s) => s.isTorosVirman)
+                        .fold<double>(0, (sum, item) => sum + item.totalPrice);
+                    final totalItems = sales.fold<int>(
+                      0,
+                      (sum, item) => sum + item.quantity,
+                    );
+                    return Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 8,
+                      children: [
+                        ErpCodePill(
+                          text: '${sales.length} İşlem • $totalItems Adet',
+                        ),
+                        if (virmanRevenue > 0)
+                          ErpStatusBadge(
+                            label:
+                                'Toros Virman: ${currencyFormat.format(virmanRevenue)}',
+                            color: AppColors.energeticOrange,
+                            icon: Icons.swap_horiz_rounded,
+                          ),
+                        if (isAdmin)
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                virmanRevenue > 0
+                                    ? 'Toplam Defter Hacmi (POS + Virman)'
+                                    : 'Seçili Gün Cirosu',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textTertiary(context),
+                                ),
+                              ),
+                              Text(
+                                currencyFormat.format(totalRevenue),
+                                style: ErpTheme.tabular(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.successGreen,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    );
+                  },
+                  orElse: () => const SizedBox.shrink(),
+                ),
               ],
             ),
           ),
+
           Expanded(
             child: salesAsync.when(
               data: (sales) {
                 if (sales.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.receipt_long_rounded,
-                          size: 64,
-                          color: Colors.grey,
+                  return StateFeedbackWidget.empty(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Satış Kaydı Yok',
+                    message: '$formattedDate tarihine ait satış kaydı bulunmuyor.',
+                  );
+                }
+
+                if (isWide) {
+                  final totalRev = sales.fold<double>(
+                    0,
+                    (sum, item) => sum + item.totalPrice,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: ErpDataTable<SaleRecord>(
+                      items: sales,
+                      onRowTap: (sale) => _openSaleReceiptDetail(sale, sales),
+                      columns: [
+                        const ErpTableColumn(label: 'Saat', fixedWidth: 74),
+                        const ErpTableColumn(
+                          label: 'Satılan Parça / İş Emri',
+                          flex: 4,
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          '$formattedDate tarihine ait satış kaydı yok.',
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 16,
+                        const ErpTableColumn(
+                          label: 'Müşteri / Firma',
+                          flex: 3,
+                        ),
+                        const ErpTableColumn(label: 'Plaka', fixedWidth: 132),
+                        const ErpTableColumn(
+                          label: 'Ödeme / Tür',
+                          fixedWidth: 138,
+                        ),
+                        const ErpTableColumn(
+                          label: 'Adet',
+                          fixedWidth: 64,
+                          alignment: Alignment.centerRight,
+                        ),
+                        const ErpTableColumn(
+                          label: 'Birim (₺)',
+                          fixedWidth: 110,
+                          alignment: Alignment.centerRight,
+                        ),
+                        const ErpTableColumn(
+                          label: 'Toplam (₺)',
+                          fixedWidth: 120,
+                          alignment: Alignment.centerRight,
+                        ),
+                        if (isAdmin)
+                          const ErpTableColumn(
+                            label: 'İşlem',
+                            fixedWidth: 76,
+                            alignment: Alignment.centerRight,
                           ),
-                        ),
                       ],
+                      rowBuilder: (ctx, sale, _) {
+                        final localDate = sale.createdAt?.toLocal();
+                        final timeStr = localDate != null
+                            ? DateFormat('HH:mm').format(localDate)
+                            : '-';
+                        final payColor = _paymentColor(sale);
+
+                        return [
+                          Text(
+                            timeStr,
+                            style: ErpTheme.tabular(
+                              fontSize: 12,
+                              fontFamily: 'Consolas',
+                              color: AppColors.textSecondary(ctx),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        sale.partName ?? 'Bilinmeyen Parça',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textPrimary(ctx),
+                                        ),
+                                      ),
+                                    ),
+                                    if (sale.isTorosVirman &&
+                                        sale.workOrderNumber != null) ...[
+                                      const SizedBox(width: 6),
+                                      ErpCodePill(
+                                        text: '#${sale.workOrderNumber}',
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (sale.notes != null &&
+                                    sale.notes!.isNotEmpty)
+                                  Text(
+                                    sale.notes!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: AppColors.textTertiary(ctx),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Text(
+                              sale.buyerName?.isNotEmpty == true
+                                  ? sale.buyerName!
+                                  : (sale.companyName?.isNotEmpty == true
+                                      ? sale.companyName!
+                                      : (sale.isTorosVirman
+                                          ? 'Toros Oto Servis'
+                                          : 'Peşin Müşteri')),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textSecondary(ctx),
+                              ),
+                            ),
+                          ),
+                          sale.vehiclePlate != null &&
+                                  sale.vehiclePlate!.trim().isNotEmpty
+                              ? ErpPlateBadge(
+                                  plate: sale.vehiclePlate!,
+                                  compact: true,
+                                )
+                              : Text(
+                                  '-',
+                                  style: TextStyle(
+                                    color: AppColors.textTertiary(ctx),
+                                  ),
+                                ),
+                          ErpStatusBadge(
+                            label: sale.paymentMethodLabel,
+                            color: payColor,
+                            icon: sale.isTorosVirman
+                                ? Icons.swap_horiz_rounded
+                                : null,
+                          ),
+                          Text(
+                            '${sale.quantity}',
+                            style: ErpTheme.tabular(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary(ctx),
+                            ),
+                          ),
+                          Text(
+                            currencyFormat.format(sale.unitPrice),
+                            style: ErpTheme.tabular(
+                              fontSize: 12.5,
+                              color: AppColors.textSecondary(ctx),
+                            ),
+                          ),
+                          Text(
+                            currencyFormat.format(sale.totalPrice),
+                            style: ErpTheme.tabular(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: sale.isTorosVirman
+                                  ? AppColors.energeticOrange
+                                  : AppColors.successGreen,
+                            ),
+                          ),
+                          if (isAdmin)
+                            sale.isTorosVirman
+                                ? IconButton(
+                                    icon: const Icon(
+                                      Icons.receipt_long_outlined,
+                                      size: 16,
+                                      color: AppColors.energeticOrange,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    tooltip: 'Toros Virman Fiş Detayı',
+                                    onPressed: () =>
+                                        _openSaleReceiptDetail(sale, sales),
+                                  )
+                                : Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.edit_outlined,
+                                          size: 16,
+                                          color: AppColors.textSecondary(ctx),
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        tooltip: 'Düzenle',
+                                        onPressed: () =>
+                                            _showEditSaleModal(sale),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 16,
+                                          color: AppColors.dangerRed,
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        tooltip: 'İptal Et / İade Al',
+                                        onPressed: () =>
+                                            _deleteSaleRecord(sale),
+                                      ),
+                                    ],
+                                  ),
+                        ];
+                      },
+                      footer: isAdmin
+                          ? Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Toplam Kayıt: ${sales.length}',
+                                  style: ErpTheme.tabular(
+                                    fontSize: 11.5,
+                                    color: AppColors.textSecondary(context),
+                                  ),
+                                ),
+                                Text(
+                                  'Günlük Defter Toplamı: ${currencyFormat.format(totalRev)}',
+                                  style: ErpTheme.tabular(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.successGreen,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : null,
                     ),
                   );
                 }
 
                 return ListView.builder(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   itemCount: sales.length,
                   itemBuilder: (context, index) {
                     final sale = sales[index];
                     final localDate = sale.createdAt?.toLocal();
                     final timeString = localDate != null
                         ? DateFormat('HH:mm').format(localDate)
-                        : "-";
+                        : '-';
+                    final payColor = _paymentColor(sale);
 
                     return Card(
-                      elevation: 1,
-                      margin: const EdgeInsets.only(bottom: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        sale.partName ?? 'Bilinmeyen Parça',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16,
-                                          color: AppColors.corporateNavy,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          Icon(Icons.access_time_rounded, size: 14, color: Colors.grey[500]),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            timeString,
-                                            style: TextStyle(
-                                              color: Colors.grey[600],
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: sale.paymentMethod == 'Nakit' 
-                                                  ? AppColors.successGreen.withValues(alpha: 0.12) 
-                                                  : sale.paymentMethod == 'Kredi Kartı' 
-                                                      ? AppColors.corporateNavy.withValues(alpha: 0.1) 
-                                                      : AppColors.energeticOrange.withValues(alpha: 0.12),
-                                              borderRadius: BorderRadius.circular(6),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                  sale.paymentMethod == 'Nakit' 
-                                                      ? Icons.money_rounded 
-                                                      : sale.paymentMethod == 'Kredi Kartı' 
-                                                          ? Icons.credit_card_rounded 
-                                                          : Icons.account_balance_wallet_rounded,
-                                                  size: 12,
-                                                  color: sale.paymentMethod == 'Nakit' 
-                                                      ? AppColors.successGreen 
-                                                      : sale.paymentMethod == 'Kredi Kartı' 
-                                                          ? AppColors.corporateNavy 
-                                                          : AppColors.energeticOrange,
-                                                ),
-                                                const SizedBox(width: 4),
-                                                Text(
-                                                  sale.paymentMethod,
-                                                  style: TextStyle(
-                                                    color: sale.paymentMethod == 'Nakit' 
-                                                        ? AppColors.successGreen 
-                                                        : sale.paymentMethod == 'Kredi Kartı' 
-                                                            ? AppColors.corporateNavy 
-                                                            : AppColors.energeticOrange,
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      '+ ${currencyFormat.format(sale.totalPrice)}',
-                                      style: const TextStyle(
-                                        color: AppColors.successGreen,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: InkWell(
+                        borderRadius:
+                            BorderRadius.circular(ErpTheme.cardRadius),
+                        onTap: () => _openSaleReceiptDetail(sale, sales),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      sale.partName ?? 'Bilinmeyen Parça',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                        color: AppColors.textPrimary(context),
                                       ),
                                     ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          icon: const Icon(
-                                            Icons.delete_outline_rounded,
-                                            size: 20,
-                                            color: AppColors.dangerRed,
-                                          ),
-                                          constraints: const BoxConstraints(),
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                            right: 8,
-                                          ),
-                                          onPressed: () =>
-                                              _deleteSaleRecord(sale),
-                                        ),
-                                        InkWell(
-                                          onTap: () => _showEditSaleModal(sale),
-                                          child: const Padding(
-                                            padding: EdgeInsets.only(top: 8.0),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                  Icons.edit_rounded,
-                                                  size: 14,
-                                                  color: AppColors.corporateNavy,
-                                                ),
-                                                SizedBox(width: 4),
-                                                Text(
-                                                  'Düzenle',
-                                                  style: TextStyle(
-                                                    color: AppColors.corporateNavy,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '+ ${currencyFormat.format(sale.totalPrice)}',
+                                    style: ErpTheme.tabular(
+                                      color: sale.isTorosVirman
+                                          ? AppColors.energeticOrange
+                                          : AppColors.successGreen,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    timeString,
+                                    style: ErpTheme.tabular(
+                                      color: AppColors.textTertiary(context),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  ErpStatusBadge(
+                                    label: sale.paymentMethodLabel,
+                                    color: payColor,
+                                    icon: sale.isTorosVirman
+                                        ? Icons.swap_horiz_rounded
+                                        : null,
+                                  ),
+                                  if (sale.isTorosVirman &&
+                                      sale.workOrderNumber != null)
+                                    ErpCodePill(
+                                      text: '#${sale.workOrderNumber}',
+                                    ),
+                                  if (isAdmin && !sale.isTorosVirman) ...[
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 17,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          _showEditSaleModal(sale),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 17,
+                                        color: AppColors.dangerRed,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          _deleteSaleRecord(sale),
                                     ),
                                   ],
-                                ),
-                              ],
-                            ),
-                            const Divider(height: 24),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: _buildDetailItem(
-                                    Icons.tag_rounded,
-                                    '${sale.quantity} Adet (Birim: ${currencyFormat.format(sale.unitPrice)})',
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _buildDetailItem(
-                                    Icons.person_outline_rounded,
-                                    sale.buyerName?.isNotEmpty == true
-                                        ? sale.buyerName!
-                                        : 'Peşin Müşteri',
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: _buildDetailItem(
-                                    Icons.directions_car_outlined,
-                                    sale.vehiclePlate?.isNotEmpty == true
-                                        ? sale.vehiclePlate!
-                                        : 'Plakasız',
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _buildDetailItem(
-                                    Icons.business_rounded,
-                                    sale.companyName?.isNotEmpty == true
-                                        ? sale.companyName!
-                                        : 'Şahıs',
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (sale.vehicleBrandModel != null &&
-                                sale.vehicleBrandModel!.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              _buildDetailItem(
-                                Icons.info_outline_rounded,
-                                'Model: ${sale.vehicleBrandModel}',
+                                ],
                               ),
-                            ],
-                            if (sale.notes != null &&
-                                sale.notes!.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: AppColors.energeticOrange.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: AppColors.energeticOrange.withValues(alpha: 0.25),
-                                    width: 1,
-                                  ),
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Icon(
-                                      Icons.note_alt_rounded,
-                                      size: 16,
-                                      color: AppColors.energeticOrange,
+                              Divider(
+                                height: 16,
+                                color: AppColors.border(context),
+                              ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '${sale.quantity} Adet × ${currencyFormat.format(sale.unitPrice)}',
+                                    style: ErpTheme.tabular(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary(context),
                                     ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        sale.notes!,
-                                        style: TextStyle(
-                                          color: AppColors.energeticOrange.withValues(alpha: 0.95),
-                                          fontSize: 13,
-                                          fontStyle: FontStyle.italic,
-                                        ),
+                                  ),
+                                  Flexible(
+                                    child: Text(
+                                      sale.buyerName?.isNotEmpty == true
+                                          ? sale.buyerName!
+                                          : (sale.isTorosVirman
+                                              ? 'Toros Oto Servis'
+                                              : 'Peşin Müşteri'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary(context),
                                       ),
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
+                              if (sale.vehiclePlate != null &&
+                                  sale.vehiclePlate!.trim().isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                ErpPlateBadge(
+                                  plate: sale.vehiclePlate!,
+                                  compact: true,
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     );
                   },
                 );
               },
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.corporateNavy),
-              ),
-              error: (err, stack) => StateFeedbackWidget.error(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => StateFeedbackWidget.error(
                 error: err,
-                onRetry: () => ref.refresh(dailyLedgerSalesProvider),
+                onRetry: () => ref.invalidate(dailyLedgerSalesProvider),
               ),
             ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildDetailItem(IconData icon, String text) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 16, color: Colors.blueGrey[400]),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: Colors.grey[800],
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

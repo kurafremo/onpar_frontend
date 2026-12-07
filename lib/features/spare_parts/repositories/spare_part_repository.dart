@@ -1,9 +1,19 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:on_par/core/network/dio_client.dart';
 import '../../../core/offline/offline_sync_manager.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/spare_part_model.dart';
 import '../models/sale_record_model.dart';
+import '../../toros/models/cross_shop_models.dart';
+
+/// Barkod akışı zaman aşımı sabitleri.
+class SparePartRepositoryTimeouts {
+  SparePartRepositoryTimeouts._();
+  static const Duration barcode = Duration(seconds: 3);
+  static const Duration search = Duration(seconds: 3);
+}
 
 class SparePartRepository {
   SparePartRepository();
@@ -96,12 +106,50 @@ class SparePartRepository {
     }
   }
 
+  /// Büyük/küçük harf duyarsız tam Barkod / OEM sorgusu (`GET /api/spare-parts/{barcode}`).
+  /// Barkod sorgusu varsayılan zaman aşımı (okuyucu akışında "aranıyor" asılı kalmasın).
+  static const Duration barcodeLookupTimeout = Duration(seconds: 3);
+
+  /// 404 -> null (Kayıtsız Ürün). [timeout] aşılırsa [TimeoutException] fırlatır.
+  Future<SparePart?> getPartByBarcode(
+    String barcode, {
+    Duration timeout = barcodeLookupTimeout,
+  }) async {
+    final clean = barcode.trim();
+    if (clean.isEmpty) return null;
+    final encoded = Uri.encodeComponent(clean);
+    try {
+      final response = await dioClient
+          .get(
+            '/api/spare-parts/$encoded',
+            options: Options(
+              sendTimeout: timeout,
+              receiveTimeout: timeout,
+            ),
+          )
+          .timeout(timeout);
+      final data = (response.data is Map && response.data['data'] != null)
+          ? response.data['data']
+          : response.data;
+      if (data is Map) {
+        return SparePart.fromJson(Map<String, dynamic>.from(data));
+      }
+      return null;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
   /// [GÖREV 1]: Kebab-Case ve /api/ Uyumlu Parça Listeleme (Parametre: search)
   Future<List<SparePart>> getSpareParts({
-    String query = '', 
-    String? brand, 
-    int skip = 0, 
-    int limit = 50
+    String query = '',
+    String? brand,
+    int skip = 0,
+    int limit = 50,
+    bool criticalOnly = false,
   }) async {
     try {
       final response = await dioClient.get(
@@ -109,18 +157,27 @@ class SparePartRepository {
         queryParameters: {
           if (query.isNotEmpty) 'search': query,
           if (brand != null && brand.isNotEmpty && brand != 'Diğer / Markasız') 'brand': brand,
+          if (criticalOnly) 'critical_only': true,
           'skip': skip,
           'limit': limit,
         },
       );
       final parts = _parseSparePartsList(response.data);
-      
-      if (parts.isNotEmpty) {
+
+      if (parts.isNotEmpty && !criticalOnly) {
         OfflineSyncManager().cacheSpareParts(parts);
+      }
+      if (criticalOnly) {
+        return parts
+            .where((p) => p.stockQuantity <= p.criticalStockLevel)
+            .toList();
       }
       return parts;
     } on DioException catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
+        if (criticalOnly) {
+          return await OfflineSyncManager().getCachedCriticalParts();
+        }
         return await OfflineSyncManager().getCachedSparePartsPaged(
           query: query,
           brand: brand,
@@ -134,13 +191,19 @@ class SparePartRepository {
           queryParameters: {
             if (query.isNotEmpty) 'search': query,
             if (brand != null && brand.isNotEmpty) 'brand': brand,
+            if (criticalOnly) 'critical_only': true,
             'skip': skip,
             'limit': limit,
           },
         );
         final parts = _parseSparePartsList(fallback.data);
-        if (parts.isNotEmpty) {
+        if (parts.isNotEmpty && !criticalOnly) {
           OfflineSyncManager().cacheSpareParts(parts);
+        }
+        if (criticalOnly) {
+          return parts
+              .where((p) => p.stockQuantity <= p.criticalStockLevel)
+              .toList();
         }
         return parts;
       }
@@ -151,13 +214,24 @@ class SparePartRepository {
   }
 
   /// Satış Geçmişi (/api/sales/history)
-  Future<List<SaleRecord>> getSalesHistory() async {
+  /// [plate] verilirse sunucu tarafında plaka filtresi (tüm tarihler), [limit] en çok 500.
+  Future<List<SaleRecord>> getSalesHistory({String? plate, int? limit}) async {
+    final params = <String, dynamic>{
+      if (plate != null && plate.trim().isNotEmpty) 'plate': plate.trim(),
+      'limit': ?limit,
+    };
     try {
-      final response = await dioClient.get('/api/sales/history');
+      final response = await dioClient.get(
+        '/api/sales/history',
+        queryParameters: params.isEmpty ? null : params,
+      );
       return _parseSalesList(response.data);
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        final fallback = await dioClient.get('/sales/history');
+        final fallback = await dioClient.get(
+          '/sales/history',
+          queryParameters: params.isEmpty ? null : params,
+        );
         return _parseSalesList(fallback.data);
       }
       throw Exception('Satış geçmişi çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
@@ -384,6 +458,30 @@ class SparePartRepository {
         return;
       }
       throw Exception('Marka silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    }
+  }
+
+  /// POS plaka otomatik tamamlama: geçmiş OnPar satışları + Toros araçları.
+  /// Hata/zaman aşımında boş liste döner (yazmayı engellemez).
+  Future<List<PlateSuggestion>> getPlateSuggestions(
+    String query, {
+    int limit = 8,
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    try {
+      final response = await dioClient.get(
+        '/api/sales/plate-suggestions',
+        queryParameters: {'q': q, 'limit': limit},
+      ).timeout(timeout);
+      final raw = response.data as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(PlateSuggestion.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
     }
   }
 }

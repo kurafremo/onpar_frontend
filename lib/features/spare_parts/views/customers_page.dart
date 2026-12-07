@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/csv_export_service.dart';
+import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/customer_model.dart';
@@ -27,37 +30,22 @@ class CustomersPage extends ConsumerWidget {
 
     InputDecoration fieldDec(String label, IconData icon) => InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(color: AppColors.textDark),
-          prefixIcon: Icon(icon, color: AppColors.corporateNavy, size: 20),
-          filled: true,
-          fillColor: AppColors.backgroundLight,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: Colors.grey.shade200),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: AppColors.corporateNavy),
-          ),
+          prefixIcon: Icon(icon, size: 18),
         );
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+      backgroundColor: AppColors.surface(context),
       builder: (context) {
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setState) {
             return Padding(
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
-                left: 24,
-                right: 24,
-                top: 24,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 18,
+                left: 20,
+                right: 20,
+                top: 18,
               ),
               child: Form(
                 key: formKey,
@@ -65,119 +53,89 @@ class CustomersPage extends ConsumerWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // ── Header ──────────────────────────────────────────
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
+                          Text(
                             'Yeni Cari / Usta Ekle',
                             style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.corporateNavy),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary(context),
+                            ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.close, color: Colors.grey),
+                            icon: const Icon(Icons.close_rounded, size: 20),
                             onPressed: () => Navigator.pop(context),
                           ),
                         ],
                       ),
-                      const Divider(),
-                      const SizedBox(height: 12),
-
+                      Divider(color: AppColors.border(context)),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: nameController,
-                        decoration: fieldDec('Usta / Firma Adı *', Icons.person),
-                        validator: (val) =>
-                            val == null || val.trim().isEmpty ? 'İsim zorunludur' : null,
+                        decoration: fieldDec(
+                          'Usta / Firma Adı *',
+                          Icons.person_outline_rounded,
+                        ),
+                        validator: (val) => val == null || val.trim().isEmpty
+                            ? 'İsim zorunludur'
+                            : null,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: companyController,
                         decoration: fieldDec(
-                            'Dükkan / Şirket Ünvanı (Opsiyonel)', Icons.business),
+                          'Dükkan / Şirket Ünvanı (Opsiyonel)',
+                          Icons.business_outlined,
+                        ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: phoneController,
                         keyboardType: TextInputType.phone,
-                        decoration: fieldDec('Telefon', Icons.phone),
+                        decoration: fieldDec('Telefon', Icons.phone_outlined),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: TextFormField(
                               controller: taxNumberController,
-                              decoration: InputDecoration(
+                              decoration: const InputDecoration(
                                 labelText: 'Vergi No / TCKN',
-                                labelStyle: const TextStyle(color: AppColors.textDark),
-                                filled: true,
-                                fillColor: AppColors.backgroundLight,
-                                border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12)),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide(color: Colors.grey.shade200),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide:
-                                      const BorderSide(color: AppColors.corporateNavy),
-                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: TextFormField(
                               controller: taxOfficeController,
-                              decoration: InputDecoration(
+                              decoration: const InputDecoration(
                                 labelText: 'Vergi Dairesi',
-                                labelStyle: const TextStyle(color: AppColors.textDark),
-                                filled: true,
-                                fillColor: AppColors.backgroundLight,
-                                border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12)),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide(color: Colors.grey.shade200),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide:
-                                      const BorderSide(color: AppColors.corporateNavy),
-                                ),
                               ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: addressController,
-                        decoration: fieldDec('Adres', Icons.location_on),
+                        decoration:
+                            fieldDec('Adres', Icons.location_on_outlined),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: notesController,
                         maxLines: 2,
-                        decoration: fieldDec('Özel Notlar', Icons.note_alt),
+                        decoration:
+                            fieldDec('Özel Notlar', Icons.notes_rounded),
                       ),
-                      const SizedBox(height: 24),
-
-                      // ── Save button ─────────────────────────────────────
+                      const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
-                        height: 52,
+                        height: 44,
                         child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.corporateNavy,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14)),
-                          ),
                           onPressed: isLoading
                               ? null
                               : () async {
@@ -186,10 +144,13 @@ class CustomersPage extends ConsumerWidget {
                                   try {
                                     final newCustomer = Customer(
                                       name: nameController.text.trim(),
-                                      companyName: companyController.text.trim(),
+                                      companyName:
+                                          companyController.text.trim(),
                                       phone: phoneController.text.trim(),
-                                      taxNumber: taxNumberController.text.trim(),
-                                      taxOffice: taxOfficeController.text.trim(),
+                                      taxNumber:
+                                          taxNumberController.text.trim(),
+                                      taxOffice:
+                                          taxOfficeController.text.trim(),
                                       address: addressController.text.trim(),
                                       notes: notesController.text.trim(),
                                     );
@@ -199,12 +160,16 @@ class CustomersPage extends ConsumerWidget {
                                     if (context.mounted) {
                                       Navigator.pop(context);
                                       AppSnackBar.showSuccess(
-                                          context, 'Cari hesap başarıyla açıldı!');
+                                        context,
+                                        'Cari hesap başarıyla açıldı!',
+                                      );
                                     }
                                   } catch (e) {
                                     if (context.mounted) {
-                                      AppSnackBar.showError(context,
-                                          'Hata: ${DioErrorHandler.getErrorMessage(e)}');
+                                      AppSnackBar.showError(
+                                        context,
+                                        'Hata: ${DioErrorHandler.getErrorMessage(e)}',
+                                      );
                                     }
                                   } finally {
                                     if (context.mounted) {
@@ -213,14 +178,17 @@ class CustomersPage extends ConsumerWidget {
                                   }
                                 },
                           child: isLoading
-                              ? const CircularProgressIndicator(
-                                  color: Colors.white, strokeWidth: 2)
-                              : const Text('KAYDET',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.bold, fontSize: 16)),
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('CARİ HESABI KAYDET'),
                         ),
                       ),
-                      const SizedBox(height: 24),
                     ],
                   ),
                 ),
@@ -237,101 +205,312 @@ class CustomersPage extends ConsumerWidget {
     final filteredCustomersAsync = ref.watch(filteredCustomersProvider);
     final searchQuery = ref.watch(customerSearchQueryProvider);
     final currencyFormat = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+    final isWide = MediaQuery.sizeOf(context).width >= 860;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
+      backgroundColor: AppColors.bg(context),
       appBar: AppBar(
-        title: const Text('Müşterilerim (Veresiye)',
-            style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Müşteri Carileri (Veresiye)'),
+        actions: [
+          filteredCustomersAsync.maybeWhen(
+            data: (customers) {
+              if (customers.isEmpty) return const SizedBox.shrink();
+              return IconButton(
+                icon: const Icon(
+                  Icons.table_view_outlined,
+                  color: AppColors.successGreen,
+                ),
+                tooltip: 'Excel / CSV Dışa Aktar',
+                onPressed: () {
+                  final headers = [
+                    'Müşteri / Usta Adı',
+                    'Firma Ünvanı',
+                    'Telefon',
+                    'Vergi No',
+                    'OnPar Bakiye (TL)',
+                    'Toros Bakiye (TL)',
+                    'Toplam Cari Borç (TL)',
+                  ];
+                  final rows = customers.map((c) {
+                    return [
+                      c.name,
+                      c.companyName ?? '',
+                      c.phone ?? '',
+                      c.taxNumber ?? '',
+                      c.onparBalance.toStringAsFixed(2),
+                      c.torosBalance.toStringAsFixed(2),
+                      c.balance.toStringAsFixed(2),
+                    ];
+                  }).toList();
+                  CsvExportService.exportAndNotify(
+                    context,
+                    baseFileName:
+                        'OnPar_Musteri_Carileri_${DateFormat('yyyyMMdd').format(DateTime.now())}',
+                    headers: headers,
+                    rows: rows,
+                  );
+                },
+              );
+            },
+            orElse: () => const SizedBox.shrink(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Yenile',
+            onPressed: () => ref.invalidate(customerProvider),
+          ),
+          if (isWide)
+            Padding(
+              padding: const EdgeInsets.only(right: 14, left: 6),
+              child: ElevatedButton.icon(
+                onPressed: () => _showAddCustomerModal(context, ref),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.energeticOrange,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                label: const Text('Yeni Cari Ekle'),
+              ),
+            ),
+        ],
       ),
       body: Column(
         children: [
-          // ── Search bar ────────────────────────────────────────────────────
           Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.surface(context),
+              border: Border(
+                bottom: BorderSide(color: AppColors.border(context)),
+              ),
+            ),
             child: TextField(
-              onChanged: (value) =>
-                  ref.read(customerSearchQueryProvider.notifier).updateQuery(value),
+              onChanged: (value) => ref
+                  .read(customerSearchQueryProvider.notifier)
+                  .updateQuery(value),
+              style: TextStyle(
+                fontSize: 13.5,
+                color: AppColors.textPrimary(context),
+                fontFeatures: ErpTheme.tabularFigures,
+              ),
               decoration: InputDecoration(
-                hintText: 'Müşteri, Usta veya Firma Ara...',
-                hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                prefixIcon:
-                    const Icon(Icons.search_rounded, color: AppColors.corporateNavy),
+                hintText: 'Müşteri, Usta, Firma Ünvanı veya Telefon Ara...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
                 suffixIcon: searchQuery.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear, size: 20, color: Colors.grey),
-                        onPressed: () =>
-                            ref.read(customerSearchQueryProvider.notifier).updateQuery(''),
+                        icon: const Icon(Icons.clear_rounded, size: 17),
+                        onPressed: () => ref
+                            .read(customerSearchQueryProvider.notifier)
+                            .updateQuery(''),
                       )
                     : null,
-                filled: true,
-                fillColor: AppColors.backgroundLight,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
               ),
             ),
           ),
-
           Expanded(
             child: filteredCustomersAsync.when(
               data: (customers) {
                 if (customers.isEmpty) {
                   return StateFeedbackWidget.empty(
-                    icon: Icons.people_outline,
-                    title: 'Kayıtlı Cari / Müşteri bulunamadı',
-                    message: 'Alttaki butona dokunarak yeni bir cari hesap açabilirsiniz.',
-                    actionLabel: 'Cari Ekle',
-                    actionIcon: Icons.person_add,
+                    icon: Icons.people_outline_rounded,
+                    title: 'Kayıtlı Cari / Müşteri Bulunamadı',
+                    message: 'Yeni bir cari hesap açarak başlayabilirsiniz.',
+                    actionLabel: 'Yeni Cari Ekle',
+                    actionIcon: Icons.person_add_alt_1_rounded,
                     onAction: () => _showAddCustomerModal(context, ref),
                   );
                 }
+
+                final totalReceivable = customers.fold<double>(
+                  0,
+                  (sum, c) => sum + (c.balance > 0 ? c.balance : 0),
+                );
+                final debtorCount =
+                    customers.where((c) => c.balance > 0.01).length;
+
+                if (isWide) {
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: ErpDataTable<Customer>(
+                      items: customers,
+                      onRowTap: (c) => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => CustomerDetailPage(customer: c),
+                        ),
+                      ),
+                      columns: const [
+                        ErpTableColumn(label: 'Cari / Usta Adı', flex: 3),
+                        ErpTableColumn(label: 'Firma / Vergi Bilgisi', flex: 3),
+                        ErpTableColumn(label: 'Telefon', fixedWidth: 138),
+                        ErpTableColumn(
+                          label: 'OnPar (₺)',
+                          fixedWidth: 124,
+                          alignment: Alignment.centerRight,
+                        ),
+                        ErpTableColumn(
+                          label: 'Toros (₺)',
+                          fixedWidth: 124,
+                          alignment: Alignment.centerRight,
+                        ),
+                        ErpTableColumn(
+                          label: 'Toplam Bakiye (₺)',
+                          fixedWidth: 146,
+                          alignment: Alignment.centerRight,
+                        ),
+                        ErpTableColumn(
+                          label: 'Durum',
+                          fixedWidth: 112,
+                          alignment: Alignment.centerRight,
+                        ),
+                      ],
+                      rowBuilder: (ctx, c, _) {
+                        final isDebt = c.balance > 0.01;
+                        return [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: Text(
+                              c.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary(ctx),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: Text(
+                              c.companyName?.isNotEmpty == true
+                                  ? c.companyName!
+                                  : (c.taxNumber?.isNotEmpty == true
+                                      ? 'VKN: ${c.taxNumber}'
+                                      : '-'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: ErpTheme.tabular(
+                                fontSize: 12,
+                                color: AppColors.textSecondary(ctx),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            c.phone?.isNotEmpty == true ? c.phone! : '-',
+                            style: ErpTheme.tabular(
+                              fontSize: 12,
+                              color: AppColors.textSecondary(ctx),
+                            ),
+                          ),
+                          Text(
+                            currencyFormat.format(c.onparBalance),
+                            style: ErpTheme.tabular(
+                              fontSize: 12.5,
+                              color: AppColors.textSecondary(ctx),
+                            ),
+                          ),
+                          Text(
+                            currencyFormat.format(c.torosBalance),
+                            style: ErpTheme.tabular(
+                              fontSize: 12.5,
+                              color: AppColors.textSecondary(ctx),
+                            ),
+                          ),
+                          Text(
+                            currencyFormat.format(c.balance),
+                            style: ErpTheme.tabular(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: isDebt
+                                  ? AppColors.dangerRed
+                                  : AppColors.successGreen,
+                            ),
+                          ),
+                          ErpStatusBadge(
+                            label: isDebt ? 'Borçlu' : 'Kapalı',
+                            color: isDebt
+                                ? AppColors.dangerRed
+                                : AppColors.successGreen,
+                          ),
+                        ];
+                      },
+                      footer: Row(
+                        children: [
+                          Text(
+                            'Toplam Cari: ${customers.length} • Açık Hesap: $debtorCount',
+                            style: ErpTheme.tabular(
+                              fontSize: 11.5,
+                              color: AppColors.textSecondary(context),
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Toplam Alacak: ${currencyFormat.format(totalReceivable)}',
+                            style: ErpTheme.tabular(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.dangerRed,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
                 return RefreshIndicator(
-                  color: AppColors.energeticOrange,
                   onRefresh: () async => ref.invalidate(customerProvider),
                   child: ListView.builder(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 88),
                     itemCount: customers.length,
                     itemBuilder: (context, index) {
                       final customer = customers[index];
-                      final isDebt = customer.balance > 0;
+                      final isDebt = customer.balance > 0.01;
                       return Card(
-                        elevation: 1,
                         margin: const EdgeInsets.only(bottom: 8),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius:
+                              BorderRadius.circular(ErpTheme.cardRadius),
                           onTap: () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (context) =>
-                                    CustomerDetailPage(customer: customer)),
+                              builder: (_) =>
+                                  CustomerDetailPage(customer: customer),
+                            ),
                           ),
                           child: Padding(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.all(12),
                             child: Row(
                               children: [
-                                CircleAvatar(
-                                  backgroundColor:
-                                      AppColors.corporateNavy.withValues(alpha: 0.10),
-                                  child: const Icon(Icons.person,
-                                      color: AppColors.corporateNavy),
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surfaceSubtle(context),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: AppColors.border(context),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.person_outline_rounded,
+                                    size: 18,
+                                    color: AppColors.textSecondary(context),
+                                  ),
                                 ),
-                                const SizedBox(width: 16),
+                                const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         customer.name,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16,
-                                          color: AppColors.corporateNavy,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                          color: AppColors.textPrimary(context),
                                         ),
                                       ),
                                       if (customer.companyName != null &&
@@ -339,7 +518,11 @@ class CustomersPage extends ConsumerWidget {
                                         Text(
                                           customer.companyName!,
                                           style: TextStyle(
-                                              color: Colors.grey[600], fontSize: 13),
+                                            color: AppColors.textTertiary(
+                                              context,
+                                            ),
+                                            fontSize: 12,
+                                          ),
                                         ),
                                     ],
                                   ),
@@ -347,23 +530,25 @@ class CustomersPage extends ConsumerWidget {
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
-                                    const Text('Bakiye',
-                                        style:
-                                            TextStyle(color: Colors.grey, fontSize: 12)),
                                     Text(
                                       currencyFormat.format(customer.balance),
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
+                                      style: ErpTheme.tabular(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14.5,
                                         color: isDebt
                                             ? AppColors.dangerRed
                                             : AppColors.successGreen,
                                       ),
                                     ),
+                                    const SizedBox(height: 2),
+                                    ErpStatusBadge(
+                                      label: isDebt ? 'Borçlu' : 'Kapalı',
+                                      color: isDebt
+                                          ? AppColors.dangerRed
+                                          : AppColors.successGreen,
+                                    ),
                                   ],
                                 ),
-                                const SizedBox(width: 8),
-                                const Icon(Icons.chevron_right, color: Colors.grey),
                               ],
                             ),
                           ),
@@ -373,10 +558,8 @@ class CustomersPage extends ConsumerWidget {
                   ),
                 );
               },
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.corporateNavy),
-              ),
-              error: (err, stack) => StateFeedbackWidget.error(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => StateFeedbackWidget.error(
                 error: err,
                 onRetry: () => ref.invalidate(customerProvider),
               ),
@@ -384,14 +567,14 @@ class CustomersPage extends ConsumerWidget {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'customers_fab',
-        onPressed: () => _showAddCustomerModal(context, ref),
-        backgroundColor: AppColors.corporateNavy,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.person_add_rounded),
-        label: const Text('Cari Ekle', style: TextStyle(fontWeight: FontWeight.w600)),
-      ),
+      floatingActionButton: isWide
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'customers_fab',
+              onPressed: () => _showAddCustomerModal(context, ref),
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
+              label: const Text('Cari Ekle'),
+            ),
     );
   }
 }

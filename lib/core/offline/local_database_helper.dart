@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../../features/spare_parts/models/sale_record_model.dart';
@@ -13,7 +15,15 @@ class LocalDatabaseHelper {
 
   Database? _db;
 
+  static bool get isSupportedPlatform =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
   Future<Database> get database async {
+    if (!isSupportedPlatform) {
+      throw UnsupportedError(
+        'Yerel SQLite önbelleği bu masaüstü platformunda devre dışı (canlı API kullanılıyor).',
+      );
+    }
     if (_db != null) return _db!;
     _db = await _initDatabase();
     return _db!;
@@ -25,7 +35,7 @@ class LocalDatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         // 1. Yedek Parça Önbellek Tablosu
         await db.execute('''
@@ -46,13 +56,12 @@ class LocalDatabaseHelper {
           )
         ''');
 
-        // Hızlı arama için SQL İndeksleri
         await db.execute('CREATE INDEX idx_parts_name ON cached_spare_parts (name);');
         await db.execute('CREATE INDEX idx_parts_barcode ON cached_spare_parts (barcode);');
         await db.execute('CREATE INDEX idx_parts_oem ON cached_spare_parts (oem_code);');
         await db.execute('CREATE INDEX idx_parts_brand ON cached_spare_parts (brand);');
 
-        // 2. Çevrimdışı Satış Kuyruğu Tablosu (FIFO Queue - Idempotency Korumalı)
+        // 2. Çevrimdışı Satış Kuyruğu Tablosu (FIFO Queue - Veresiye customer_id & payment_method Korumalı)
         await db.execute('''
           CREATE TABLE offline_sales_queue (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,6 +71,8 @@ class LocalDatabaseHelper {
             quantity INTEGER NOT NULL,
             unit_price REAL NOT NULL,
             total_price REAL NOT NULL,
+            payment_method TEXT DEFAULT 'Nakit',
+            customer_id INTEGER,
             buyer_name TEXT,
             company_name TEXT,
             vehicle_plate TEXT,
@@ -71,6 +82,20 @@ class LocalDatabaseHelper {
             created_at TEXT
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          try {
+            await db.execute(
+              "ALTER TABLE offline_sales_queue ADD COLUMN payment_method TEXT DEFAULT 'Nakit'",
+            );
+          } catch (_) {}
+          try {
+            await db.execute(
+              'ALTER TABLE offline_sales_queue ADD COLUMN customer_id INTEGER',
+            );
+          } catch (_) {}
+        }
       },
     );
   }
@@ -88,7 +113,7 @@ class LocalDatabaseHelper {
       batch.insert(
         'cached_spare_parts',
         {
-          if (partId != null) 'id': partId,
+          'id': ?partId,
           'name': part.name,
           'oem_code': part.oemCode,
           'barcode': part.barcode,
@@ -204,6 +229,7 @@ class LocalDatabaseHelper {
   /// Yeni bir satışı SQLite kuyruğuna ekler
   Future<int> enqueueSale(SaleRecord record) async {
     final db = await database;
+    final serializedNote = record.toJson()['note']?.toString();
     return await db.insert('offline_sales_queue', {
       'client_transaction_id': record.clientTransactionId,
       'part_id': record.partId,
@@ -211,12 +237,14 @@ class LocalDatabaseHelper {
       'quantity': record.quantity,
       'unit_price': record.unitPrice,
       'total_price': record.totalPrice,
+      'payment_method': record.paymentMethod,
+      'customer_id': record.customerId,
       'buyer_name': record.buyerName,
       'company_name': record.companyName,
       'vehicle_plate': record.vehiclePlate,
       'vehicle_brand_model': record.vehicleBrandModel,
       'vehicle_info': record.vehicleInfo,
-      'notes': record.notes,
+      'notes': serializedNote ?? record.notes,
       'created_at': (record.createdAt ?? DateTime.now()).toIso8601String(),
     });
   }
@@ -228,6 +256,7 @@ class LocalDatabaseHelper {
     final batch = db.batch();
 
     for (final record in records) {
+      final serializedNote = record.toJson()['note']?.toString();
       batch.insert('offline_sales_queue', {
         'client_transaction_id': record.clientTransactionId,
         'part_id': record.partId,
@@ -235,12 +264,14 @@ class LocalDatabaseHelper {
         'quantity': record.quantity,
         'unit_price': record.unitPrice,
         'total_price': record.totalPrice,
+        'payment_method': record.paymentMethod,
+        'customer_id': record.customerId,
         'buyer_name': record.buyerName,
         'company_name': record.companyName,
         'vehicle_plate': record.vehiclePlate,
         'vehicle_brand_model': record.vehicleBrandModel,
         'vehicle_info': record.vehicleInfo,
-        'notes': record.notes,
+        'notes': serializedNote ?? record.notes,
         'created_at': (record.createdAt ?? DateTime.now()).toIso8601String(),
       });
     }

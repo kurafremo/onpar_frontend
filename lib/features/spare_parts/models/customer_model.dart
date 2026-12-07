@@ -8,7 +8,9 @@ class Customer {
   final String? taxNumber;
   final String? taxOffice;
   final String? address;
-  final double balance; // Kilit: Müşterinin bize olan toplam borcu
+  final double onparBalance;
+  final double torosBalance;
+  final double balance; // Müşterinin bize olan toplam borcu
   final String? notes;
   final DateTime? createdAt;
 
@@ -20,12 +22,17 @@ class Customer {
     this.taxNumber,
     this.taxOffice,
     this.address,
+    this.onparBalance = 0.0,
+    this.torosBalance = 0.0,
     this.balance = 0.0,
     this.notes,
     this.createdAt,
   });
 
   factory Customer.fromJson(Map<String, dynamic> json) {
+    final onpar = (json['onpar_balance'] as num?)?.toDouble() ?? 0.0;
+    final toros = (json['toros_balance'] as num?)?.toDouble() ?? 0.0;
+    final rawBal = (json['balance'] as num?)?.toDouble();
     return Customer(
       id: json['id'] as int?,
       name: json['name']?.toString() ?? 'Bilinmeyen Müşteri',
@@ -34,7 +41,9 @@ class Customer {
       taxNumber: json['tax_number']?.toString(),
       taxOffice: json['tax_office']?.toString(),
       address: json['address']?.toString(),
-      balance: (json['balance'] as num?)?.toDouble() ?? 0.0,
+      onparBalance: onpar,
+      torosBalance: toros,
+      balance: rawBal ?? (onpar + toros),
       notes: json['notes']?.toString(),
       createdAt: json['created_at'] != null 
           ? DateTime.tryParse(json['created_at'].toString()) 
@@ -93,8 +102,8 @@ class CustomerTransactionHistory {
       amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
       paymentMethod: json['payment_method']?.toString(),
       description: json['description']?.toString(),
-      date: json['date'] != null 
-          ? DateTime.parse(json['date'].toString()) 
+      date: json['date'] != null
+          ? (DateTime.tryParse(json['date'].toString()) ?? DateTime.now())
           : DateTime.now(),
     );
   }
@@ -103,20 +112,29 @@ class CustomerTransactionHistory {
 // Müşteri Ekstre Özeti Modeli
 class CustomerHistorySummary {
   final String customerName;
+  final double onparBalance;
+  final double torosBalance;
   final double currentBalance;
   final List<CustomerTransactionHistory> history;
 
   CustomerHistorySummary({
     required this.customerName,
+    this.onparBalance = 0.0,
+    this.torosBalance = 0.0,
     required this.currentBalance,
     required this.history,
   });
 
   factory CustomerHistorySummary.fromJson(Map<String, dynamic> json) {
     var historyList = json['history'] as List? ?? [];
+    final onpar = (json['onpar_balance'] as num?)?.toDouble() ?? 0.0;
+    final toros = (json['toros_balance'] as num?)?.toDouble() ?? 0.0;
+    final curBal = (json['current_balance'] as num?)?.toDouble() ?? (onpar + toros);
     return CustomerHistorySummary(
       customerName: json['customer_name']?.toString() ?? '',
-      currentBalance: (json['current_balance'] as num?)?.toDouble() ?? 0.0,
+      onparBalance: onpar,
+      torosBalance: toros,
+      currentBalance: curBal,
       history: historyList.map((h) => CustomerTransactionHistory.fromJson(h)).toList(),
     );
   }

@@ -9,6 +9,9 @@ class SaleRecord {
   final double unitPrice;
   final double totalPrice;
   final String paymentMethod;
+  final String saleType;
+  final int? workOrderId;
+  final String? workOrderNumber;
   final String? buyerName;
   final String? companyName;
   final String? vehiclePlate;
@@ -27,6 +30,9 @@ class SaleRecord {
     required this.unitPrice,
     required this.totalPrice,
     this.paymentMethod = 'Nakit',
+    this.saleType = 'RETAIL',
+    this.workOrderId,
+    this.workOrderNumber,
     this.buyerName,
     this.companyName,
     this.vehiclePlate,
@@ -36,6 +42,14 @@ class SaleRecord {
     this.createdAt,
     this.customerId,
   }) : clientTransactionId = clientTransactionId ?? const Uuid().v4();
+
+  bool get isTorosVirman =>
+      saleType.toUpperCase() == 'TOROS_VIRMAN' ||
+      paymentMethod.toUpperCase() == 'TOROS_VIRMAN' ||
+      (notes != null && notes!.contains('[TOROS_VIRMAN]'));
+
+  String get paymentMethodLabel =>
+      isTorosVirman ? 'Toros Virman' : paymentMethod;
 
   static double _parseDouble(dynamic value, {double defaultValue = 0.0}) {
     if (value == null) return defaultValue;
@@ -77,6 +91,37 @@ class SaleRecord {
     final pId = (json['spare_part_id'] ?? json['part_id'])?.toString().trim() ?? '';
     final rawPartName = (json['part_name'] ?? json['name'] ?? json['product_name'])?.toString().trim();
     final rawTxId = json['client_transaction_id']?.toString().trim();
+    final rawNote = (json['note'] ?? json['notes'])?.toString().trim();
+
+    String? parsedBuyer = json['buyer_name']?.toString().trim();
+    String? parsedPlate = json['vehicle_plate']?.toString().trim();
+    String? parsedWoNumber = json['work_order_number']?.toString().trim();
+
+    if (rawNote != null && rawNote.isNotEmpty) {
+      if (parsedWoNumber == null || parsedWoNumber.isEmpty) {
+        final woMatch = RegExp(r'İş Emri #([A-Za-z0-9\-_]+)').firstMatch(rawNote);
+        if (woMatch != null) parsedWoNumber = woMatch.group(1);
+      }
+      if (parsedPlate == null || parsedPlate.isEmpty) {
+        final plateMatch = RegExp(r'Plaka:\s*([^|]+)').firstMatch(rawNote);
+        final pVal = plateMatch?.group(1)?.trim();
+        if (pVal != null && pVal.isNotEmpty && pVal != '-') {
+          parsedPlate = pVal;
+        }
+      }
+      if (parsedBuyer == null || parsedBuyer.isEmpty) {
+        final buyerMatch =
+            RegExp(r'(?:Servis Müşterisi|Müşteri):\s*([^|]+)').firstMatch(rawNote);
+        final bVal = buyerMatch?.group(1)?.trim();
+        if (bVal != null && bVal.isNotEmpty) {
+          parsedBuyer = bVal;
+        }
+      }
+    }
+
+    final rawPayMethod = json['payment_method']?.toString().trim() ?? 'Nakit';
+    final rawSaleType = json['sale_type']?.toString().trim() ??
+        (rawPayMethod.toUpperCase() == 'TOROS_VIRMAN' ? 'TOROS_VIRMAN' : 'RETAIL');
 
     return SaleRecord(
       id: json['id']?.toString(),
@@ -86,13 +131,19 @@ class SaleRecord {
       quantity: _parseInt(json['quantity'], defaultValue: 1),
       unitPrice: _parseDouble(json['unit_price'] ?? json['unitPrice']),
       totalPrice: _parseDouble(json['total_price'] ?? json['totalPrice']),
-      paymentMethod: json['payment_method']?.toString().trim() ?? 'Nakit',
-      buyerName: json['buyer_name']?.toString().trim(),
+      paymentMethod: rawPayMethod,
+      saleType: rawSaleType,
+      workOrderId: json['work_order_id'] != null
+          ? int.tryParse(json['work_order_id'].toString())
+          : null,
+      workOrderNumber:
+          (parsedWoNumber != null && parsedWoNumber.isNotEmpty) ? parsedWoNumber : null,
+      buyerName: (parsedBuyer != null && parsedBuyer.isNotEmpty) ? parsedBuyer : null,
       companyName: json['company_name']?.toString().trim(),
-      vehiclePlate: json['vehicle_plate']?.toString().trim(),
+      vehiclePlate: (parsedPlate != null && parsedPlate.isNotEmpty) ? parsedPlate : null,
       vehicleBrandModel: json['vehicle_brand_model']?.toString().trim(),
       vehicleInfo: json['vehicle_info']?.toString().trim(),
-      notes: (json['note'] ?? json['notes'])?.toString().trim(),
+      notes: rawNote,
       createdAt: _parseDate(rawDate),
       customerId: json['customer_id'] != null ? int.tryParse(json['customer_id'].toString()) : null,
     );

@@ -19,11 +19,23 @@ class OfflineSyncManager {
 
   /// Bekleyen satış sayısını döner (Disk üzerinden COUNT)
   Future<int> getPendingQueueCount() async {
-    return await _dbHelper.getQueueCount();
+    if (!LocalDatabaseHelper.isSupportedPlatform) return 0;
+    try {
+      return await _dbHelper.getQueueCount();
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// Satışı yerel SQLite kuyruğuna ekler (FIFO)
   Future<void> enqueueSale(SaleRecord record) async {
+    if (!LocalDatabaseHelper.isSupportedPlatform) {
+      AppSnackBar.showError(
+        null,
+        'Sunucuya ulaşılamıyor. Lütfen internet bağlantınızı kontrol edip satışı tekrar deneyin.',
+      );
+      return;
+    }
     await _dbHelper.enqueueSale(record);
 
     AppSnackBar.showOffline(
@@ -34,6 +46,13 @@ class OfflineSyncManager {
 
   /// Toplu satışları yerel SQLite kuyruğuna ekler
   Future<void> enqueueBulkSale(List<SaleRecord> records) async {
+    if (!LocalDatabaseHelper.isSupportedPlatform) {
+      AppSnackBar.showError(
+        null,
+        'Sunucuya ulaşılamıyor. Lütfen internet bağlantınızı kontrol edip satışı tekrar deneyin.',
+      );
+      return;
+    }
     await _dbHelper.enqueueBulkSale(records);
 
     AppSnackBar.showOffline(
@@ -44,6 +63,7 @@ class OfflineSyncManager {
 
   /// Ağ geri geldiğinde bekleyen kuyruktaki tüm satışları sırayla sunucuya gönderir (FIFO)
   Future<int> syncPendingSales() async {
+    if (!LocalDatabaseHelper.isSupportedPlatform) return 0;
     if (_isSyncing) return 0;
     _isSyncing = true;
 
@@ -59,29 +79,27 @@ class OfflineSyncManager {
       for (final row in pendingQueue) {
         final queueId = row['id'] as int;
         try {
-          // Satış nesnesini oluştur ve sunucuya gönder
+          final parsedPartId = int.tryParse(row['part_id']?.toString() ?? '');
+          if (parsedPartId == null) {
+            await _dbHelper.removeSaleFromQueue(queueId);
+            continue;
+          }
           final payload = {
-            'client_transaction_id': row['client_transaction_id'],
-            'part_id': row['part_id'],
-            'part_name': row['part_name'],
+            'spare_part_id': parsedPartId,
             'quantity': row['quantity'],
             'unit_price': row['unit_price'],
-            'total_price': row['total_price'],
-            'buyer_name': row['buyer_name'],
-            'company_name': row['company_name'],
-            'vehicle_plate': row['vehicle_plate'],
-            'vehicle_brand_model': row['vehicle_brand_model'],
-            'vehicle_info': row['vehicle_info'],
-            'notes': row['notes'],
+            'payment_method': row['payment_method'] ?? 'Nakit',
+            if (row['customer_id'] != null) 'customer_id': row['customer_id'],
+            if (row['notes'] != null) 'note': row['notes'],
           };
 
-          await dioClient.post('/sales', data: payload);
-          // Başarılıysa diskteki kuyruktan temizle
+          await dioClient.post('/api/sales', data: payload);
           await _dbHelper.removeSaleFromQueue(queueId);
           successCount++;
         } catch (e) {
-          // Bu kayıt başarısız olursa kuyrukta kalır ve bir sonraki turda tekrar denenir
-          debugPrint('SQLite kuyruğundaki satış ($queueId) senkronize edilemedi: $e');
+          if (kDebugMode) {
+            debugPrint('SQLite kuyruğundaki satış ($queueId) senkronize edilemedi: $e');
+          }
         }
       }
 

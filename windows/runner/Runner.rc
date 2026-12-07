@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.torosoto" "\0"
-            VALUE "FileDescription", "on_par" "\0"
+            VALUE "CompanyName", "On-Par & Toros Otomotiv" "\0"
+            VALUE "FileDescription", "On-Par & Toros Kurumsal Otomotiv ERP" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "on_par" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.torosoto. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 On-Par & Toros Otomotiv. All rights reserved." "\0"
             VALUE "OriginalFilename", "on_par.exe" "\0"
-            VALUE "ProductName", "on_par" "\0"
+            VALUE "ProductName", "On-Par & Toros ERP" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

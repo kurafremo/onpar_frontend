@@ -1,5 +1,6 @@
 // lib/features/spare_parts/repositories/customer_repository.dart
 
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/network/dio_error_handler.dart';
@@ -123,5 +124,28 @@ class CustomerRepository {
     } on DioException catch (e) {
       throw Exception('Hesap özeti çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     }
+  }
+
+  /// Faz 4: Müşteri Açık Hesap / Satış Ekstresi PDF byte akışını getirir
+  Future<Uint8List> getCustomerStatementPdfBytes(int customerId) async {
+    final response = await dioClient.get(
+      '/api/customers/$customerId/statement-pdf',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data);
+  }
+
+  /// Faz 4: On-Par Yedek Parça Satış Fişi (Tekil veya Toplu Sepet) PDF byte akışını getirir
+  Future<Uint8List> getSaleReceiptPdfBytes(int saleId, {List<int>? saleIds}) async {
+    final queryParams = <String, dynamic>{};
+    if (saleIds != null && saleIds.isNotEmpty) {
+      queryParams['sale_ids'] = saleIds.join(',');
+    }
+    final response = await dioClient.get(
+      '/api/sales/$saleId/receipt-pdf',
+      queryParameters: queryParams,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data);
   }
 }

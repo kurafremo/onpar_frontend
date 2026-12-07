@@ -5,6 +5,7 @@ class SparePart {
   final String? barcode;
   final String? brand;
   final String? supplierId;
+  final String? supplierName;
   final List<String> compatibleVehicles;
   final double buyPrice;
   final double sellPrice;
@@ -18,6 +19,7 @@ class SparePart {
   SparePart({
     this.id,
     this.supplierId,
+    this.supplierName,
     required this.name,
     this.oemCode,
     this.barcode,
@@ -88,6 +90,7 @@ class SparePart {
     final rawOem = (json['oem_code'] ?? json['oemCode'])?.toString().trim();
     final rawBarcode = (json['barcode'] ?? json['barcode_number'])?.toString().trim();
     final rawSupplierId = (json['supplier_id'] ?? json['supplierId'])?.toString().trim();
+    final rawSupplierName = (json['supplier_name'] ?? json['supplierName'])?.toString().trim();
     final rawLocation = (json['location'] ?? json['shelf_location'] ?? json['shelfLocation'])?.toString().trim();
     final rawDeleted = json['is_deleted'] ?? json['deleted'];
 
@@ -100,6 +103,7 @@ class SparePart {
       supplierId: (rawSupplierId != null && rawSupplierId.isNotEmpty && rawSupplierId != 'null' && rawSupplierId != '0')
           ? rawSupplierId
           : null,
+      supplierName: (rawSupplierName != null && rawSupplierName.isNotEmpty) ? rawSupplierName : null,
       compatibleVehicles: _parseVehicles(json['compatible_vehicles'], json['model']),
       buyPrice: _parseDouble(json['buy_price'] ?? json['buyPrice']),
       sellPrice: _parseDouble(json['sell_price'] ?? json['sellPrice']),
@@ -134,6 +138,7 @@ class SparePart {
       if (location != null && location!.isNotEmpty) 'location': location,
       'is_deleted': isDeleted,
       'supplier_id': parsedSupplierId,
+      if (supplierName != null && supplierName!.isNotEmpty) 'supplier_name': supplierName,
     };
   }
 
@@ -144,6 +149,7 @@ class SparePart {
     String? barcode,
     String? brand,
     String? supplierId,
+    String? supplierName,
     List<String>? compatibleVehicles,
     double? buyPrice,
     double? sellPrice,
@@ -161,6 +167,7 @@ class SparePart {
       barcode: barcode ?? this.barcode,
       brand: brand ?? this.brand,
       supplierId: supplierId ?? this.supplierId,
+      supplierName: supplierName ?? this.supplierName,
       compatibleVehicles: compatibleVehicles ?? this.compatibleVehicles,
       buyPrice: buyPrice ?? this.buyPrice,
       sellPrice: sellPrice ?? this.sellPrice,

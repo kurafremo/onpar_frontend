@@ -1,24 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/csv_export_service.dart';
+import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/supplier_model.dart';
 import '../providers/supplier_provider.dart';
+import 'supplier_detail_page.dart';
 
 class SuppliersPage extends ConsumerWidget {
   const SuppliersPage({super.key});
 
+  static final currencyFormat =
+      NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+
   Future<void> _makePhoneCall(BuildContext context, String phoneNumber) async {
-    final Uri launchUri = Uri(scheme: 'tel', path: phoneNumber);
+    final cleanPhone = phoneNumber.replaceAll(RegExp(r'[^\d+]'), '');
+    final Uri launchUri = Uri(scheme: 'tel', path: cleanPhone);
     if (await canLaunchUrl(launchUri)) {
       await launchUrl(launchUri);
-    } else {
-      if (context.mounted) {
-        AppSnackBar.showError(context, 'Arama başlatılamadı. Numarayı kontrol edin.');
-      }
+    } else if (context.mounted) {
+      AppSnackBar.showError(
+        context,
+        'Arama başlatılamadı. Numarayı kontrol edin.',
+      );
     }
   }
 
@@ -30,25 +40,25 @@ class SuppliersPage extends ConsumerWidget {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Tedarikçiyi Sil',
-            style: TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Tedarikçiyi Arşivle / Sil',
+          style: TextStyle(color: AppColors.dangerRed),
+        ),
         content: Text(
-          '${supplier.name} adlı tedarikçiyi silmek istediğinize emin misiniz?',
+          '${supplier.name} adlı tedarikçiyi sistemden kaldırmak istediğinize emin misiniz?\n\nNot: Mevcut stoklar ve geçmiş cari hareketler korunacaktır.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('İPTAL', style: TextStyle(color: Colors.grey)),
+            child: const Text('İptal'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.dangerRed,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('SİL'),
+            child: const Text('Sil / Arşivle'),
           ),
         ],
       ),
@@ -56,9 +66,12 @@ class SuppliersPage extends ConsumerWidget {
 
     if (confirm == true) {
       try {
-        await ref.read(supplierProvider.notifier).deleteSupplier(int.parse(supplier.id!));
+        await ref.read(supplierProvider.notifier).deleteSupplier(supplier.id!);
         if (context.mounted) {
-          AppSnackBar.showSuccess(context, 'Tedarikçi başarıyla silindi!');
+          AppSnackBar.showSuccess(
+            context,
+            '${supplier.name} başarıyla arşivlendi.',
+          );
         }
       } catch (e) {
         if (context.mounted) {
@@ -71,7 +84,6 @@ class SuppliersPage extends ConsumerWidget {
     }
   }
 
-  // ── Add / Edit modal ─────────────────────────────────────────────────────────
   void _showSupplierModal(
     BuildContext context,
     WidgetRef ref, {
@@ -80,49 +92,49 @@ class SuppliersPage extends ConsumerWidget {
     final formKey = GlobalKey<FormState>();
     final isEditing = existingSupplier != null;
 
-    final nameController = TextEditingController(text: existingSupplier?.name ?? '');
-    final contactController = TextEditingController(text: existingSupplier?.contactPerson ?? '');
-    final phoneController = TextEditingController(text: existingSupplier?.phone ?? '');
-    final emailController = TextEditingController(text: existingSupplier?.email ?? '');
-    final addressController = TextEditingController(text: existingSupplier?.address ?? '');
-    final taxNumberController = TextEditingController(text: existingSupplier?.taxNumber ?? '');
-    final taxOfficeController = TextEditingController(text: existingSupplier?.taxOffice ?? '');
-    final notesController = TextEditingController(text: existingSupplier?.notes ?? '');
+    final nameController =
+        TextEditingController(text: existingSupplier?.name ?? '');
+    final contactController =
+        TextEditingController(text: existingSupplier?.contactPerson ?? '');
+    final phoneController =
+        TextEditingController(text: existingSupplier?.phone ?? '');
+    final emailController =
+        TextEditingController(text: existingSupplier?.email ?? '');
+    final addressController =
+        TextEditingController(text: existingSupplier?.address ?? '');
+    final taxNumberController =
+        TextEditingController(text: existingSupplier?.taxNumber ?? '');
+    final taxOfficeController =
+        TextEditingController(text: existingSupplier?.taxOffice ?? '');
+    final ibanController =
+        TextEditingController(text: existingSupplier?.iban ?? '');
+    final bankNameController =
+        TextEditingController(text: existingSupplier?.bankName ?? '');
+    final balanceController = TextEditingController(
+      text: isEditing ? existingSupplier.balance.toString() : '',
+    );
+    final notesController =
+        TextEditingController(text: existingSupplier?.notes ?? '');
 
     InputDecoration fieldDec(String label, IconData icon) => InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(color: AppColors.textDark),
-          prefixIcon: Icon(icon, color: AppColors.corporateNavy, size: 20),
-          filled: true,
-          fillColor: AppColors.backgroundLight,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: Colors.grey.shade200),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: AppColors.corporateNavy),
-          ),
+          prefixIcon: Icon(icon, size: 18),
         );
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+      backgroundColor: AppColors.surface(context),
       builder: (context) {
         bool isLoading = false;
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setState) {
             return Padding(
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 18,
                 left: 20,
                 right: 20,
-                top: 20,
+                top: 18,
               ),
               child: Form(
                 key: formKey,
@@ -130,110 +142,154 @@ class SuppliersPage extends ConsumerWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // ── Header ────────────────────────────────────────────
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            isEditing ? 'Tedarikçiyi Düzenle' : 'Yeni Tedarikçi Ekle',
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.corporateNavy,
+                            isEditing
+                                ? 'Tedarikçiyi Düzenle'
+                                : 'Yeni Tedarikçi (Cari) Ekle',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary(context),
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.close, color: Colors.grey),
+                            icon: const Icon(Icons.close_rounded, size: 20),
                             onPressed: () => Navigator.pop(context),
                           ),
                         ],
                       ),
-                      const Divider(),
-                      const SizedBox(height: 12),
-
+                      Divider(color: AppColors.border(context)),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: nameController,
-                        decoration: fieldDec('Firma / Toptancı Adı *', Icons.business),
-                        validator: (val) =>
-                            val == null || val.trim().isEmpty ? 'Firma adı gereklidir' : null,
+                        decoration: fieldDec(
+                          'Firma / Toptancı Adı *',
+                          Icons.business_outlined,
+                        ),
+                        validator: (val) => val == null || val.trim().isEmpty
+                            ? 'Firma adı gereklidir'
+                            : null,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: TextFormField(
                               controller: contactController,
-                              decoration: fieldDec('İlgili Kişi', Icons.person_outline),
+                              decoration: fieldDec(
+                                'İlgili Kişi',
+                                Icons.person_outline,
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: TextFormField(
                               controller: phoneController,
                               keyboardType: TextInputType.phone,
-                              decoration: fieldDec('Telefon', Icons.phone),
+                              decoration:
+                                  fieldDec('Telefon', Icons.phone_outlined),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: bankNameController,
+                              decoration: fieldDec(
+                                'Banka Adı',
+                                Icons.account_balance_outlined,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: ibanController,
+                              decoration: fieldDec(
+                                'IBAN (TR...)',
+                                Icons.credit_card_outlined,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: taxNumberController,
+                              decoration: fieldDec(
+                                'Vergi No (VKN)',
+                                Icons.badge_outlined,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: taxOfficeController,
+                              decoration: fieldDec(
+                                'Vergi Dairesi',
+                                Icons.location_city_outlined,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: TextFormField(
                               controller: emailController,
                               keyboardType: TextInputType.emailAddress,
-                              decoration: fieldDec('E-Posta', Icons.email_outlined),
+                              decoration:
+                                  fieldDec('E-Posta', Icons.email_outlined),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              controller: taxNumberController,
-                              decoration: fieldDec('Vergi No (VKN)', Icons.badge_outlined),
+                          if (!isEditing) ...[
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextFormField(
+                                controller: balanceController,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                decoration: fieldDec(
+                                  'Açılış Borcu (₺)',
+                                  Icons.payments_outlined,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: taxOfficeController,
-                              decoration: fieldDec('Vergi Dairesi', Icons.account_balance_outlined),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              controller: addressController,
-                              decoration: fieldDec('Adres', Icons.location_on_outlined),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: addressController,
+                        decoration:
+                            fieldDec('Adres', Icons.location_on_outlined),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       TextFormField(
                         controller: notesController,
                         maxLines: 2,
-                        decoration: fieldDec('Özel Notlar', Icons.note_alt_outlined),
+                        decoration: fieldDec('Özel Notlar', Icons.notes_rounded),
                       ),
-                      const SizedBox(height: 24),
-
-                      // ── Save button ───────────────────────────────────────
+                      const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
-                        height: 52,
+                        height: 44,
                         child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.corporateNavy,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
                           onPressed: isLoading
                               ? null
                               : () async {
@@ -241,27 +297,48 @@ class SuppliersPage extends ConsumerWidget {
                                   setState(() => isLoading = true);
 
                                   try {
+                                    final double initBalance = double.tryParse(
+                                          balanceController.text
+                                              .trim()
+                                              .replaceAll(',', '.'),
+                                        ) ??
+                                        (existingSupplier?.balance ?? 0.0);
+
                                     final supplierData = Supplier(
                                       id: existingSupplier?.id,
                                       name: nameController.text.trim(),
-                                      contactPerson: contactController.text.trim().isEmpty
-                                          ? null
-                                          : contactController.text.trim(),
+                                      contactPerson:
+                                          contactController.text.trim().isEmpty
+                                              ? null
+                                              : contactController.text.trim(),
                                       phone: phoneController.text.trim().isEmpty
                                           ? null
                                           : phoneController.text.trim(),
                                       email: emailController.text.trim().isEmpty
                                           ? null
                                           : emailController.text.trim(),
-                                      address: addressController.text.trim().isEmpty
-                                          ? null
-                                          : addressController.text.trim(),
-                                      taxNumber: taxNumberController.text.trim().isEmpty
+                                      address:
+                                          addressController.text.trim().isEmpty
+                                              ? null
+                                              : addressController.text.trim(),
+                                      taxNumber: taxNumberController.text
+                                              .trim()
+                                              .isEmpty
                                           ? null
                                           : taxNumberController.text.trim(),
-                                      taxOffice: taxOfficeController.text.trim().isEmpty
+                                      taxOffice: taxOfficeController.text
+                                              .trim()
+                                              .isEmpty
                                           ? null
                                           : taxOfficeController.text.trim(),
+                                      iban: ibanController.text.trim().isEmpty
+                                          ? null
+                                          : ibanController.text.trim(),
+                                      bankName:
+                                          bankNameController.text.trim().isEmpty
+                                              ? null
+                                              : bankNameController.text.trim(),
+                                      balance: initBalance,
                                       notes: notesController.text.trim().isEmpty
                                           ? null
                                           : notesController.text.trim(),
@@ -282,8 +359,8 @@ class SuppliersPage extends ConsumerWidget {
                                       AppSnackBar.showSuccess(
                                         context,
                                         isEditing
-                                            ? 'Tedarikçi başarıyla güncellendi!'
-                                            : 'Tedarikçi başarıyla eklendi!',
+                                            ? 'Tedarikçi güncellendi!'
+                                            : 'Tedarikçi kaydedildi!',
                                       );
                                     }
                                   } catch (e) {
@@ -300,14 +377,17 @@ class SuppliersPage extends ConsumerWidget {
                                   }
                                 },
                           child: isLoading
-                              ? const CircularProgressIndicator(color: Colors.white, strokeWidth: 2)
-                              : const Text(
-                                  'KAYDET',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                                ),
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Text(isEditing ? 'GÜNCELLE' : 'KAYDET'),
                         ),
                       ),
-                      const SizedBox(height: 24),
                     ],
                   ),
                 ),
@@ -319,161 +399,114 @@ class SuppliersPage extends ConsumerWidget {
     );
   }
 
-  // ── Supplier details bottom sheet ────────────────────────────────────────────
-  void _showSupplierDetailsModal(BuildContext context, Supplier supplier) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.only(top: 24, left: 24, right: 24, bottom: 40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  CircleAvatar(
-                    radius: 24,
-                    backgroundColor: AppColors.corporateNavy.withValues(alpha: 0.10),
-                    child: const Icon(Icons.business, color: AppColors.corporateNavy, size: 26),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(
-                      supplier.name,
-                      style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.corporateNavy),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.grey),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const Divider(height: 32, thickness: 1),
-
-              _buildDetailRow(Icons.person, 'Yetkili', supplier.contactPerson),
-              _buildDetailRow(Icons.phone, 'Telefon', supplier.phone),
-              _buildDetailRow(Icons.email, 'E-posta', supplier.email),
-              _buildDetailRow(Icons.location_on, 'Adres', supplier.address),
-              _buildDetailRow(Icons.receipt_long, 'Vergi Dairesi', supplier.taxOffice),
-              _buildDetailRow(Icons.numbers, 'Vergi No (VKN)', supplier.taxNumber),
-
-              if (supplier.notes != null && supplier.notes!.isNotEmpty) ...[
-                const Divider(height: 24, thickness: 1),
-                Row(
-                  children: [
-                    Icon(Icons.note_alt, color: AppColors.energeticOrange, size: 20),
-                    const SizedBox(width: 8),
-                    const Text('Özel Notlar',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.energeticOrange.withValues(alpha: 0.06),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                        color: AppColors.energeticOrange.withValues(alpha: 0.25)),
-                  ),
-                  child: Text(
-                    supplier.notes!,
-                    style: TextStyle(
-                      color: AppColors.energeticOrange.withValues(alpha: 0.90),
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildDetailRow(IconData icon, String title, String? value) {
-    if (value == null || value.trim().isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16.0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: AppColors.corporateNavy, size: 22),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: TextStyle(
-                        fontSize: 12, color: Colors.grey[600], fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(value,
-                    style: const TextStyle(
-                        fontSize: 16, color: AppColors.textDark)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final filteredSuppliersAsync = ref.watch(filteredSuppliersProvider);
     final searchQuery = ref.watch(supplierSearchQueryProvider);
+    final isWide = MediaQuery.sizeOf(context).width >= 860;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
+      backgroundColor: AppColors.bg(context),
       appBar: AppBar(
-        title: const Text('Tedarikçilerim'),
+        title: const Text('Tedarikçi Carileri'),
+        actions: [
+          filteredSuppliersAsync.maybeWhen(
+            data: (suppliers) {
+              if (suppliers.isEmpty) return const SizedBox.shrink();
+              return IconButton(
+                icon: const Icon(
+                  Icons.table_view_outlined,
+                  color: AppColors.successGreen,
+                ),
+                tooltip: 'Excel / CSV Dışa Aktar',
+                onPressed: () {
+                  final headers = [
+                    'Tedarikçi Adı',
+                    'Yetkili Kişi',
+                    'Telefon',
+                    'Vergi No',
+                    'Banka',
+                    'IBAN',
+                    'Güncel Borç Bakiyesi (TL)',
+                  ];
+                  final rows = suppliers.map((s) {
+                    return [
+                      s.name,
+                      s.contactPerson ?? '',
+                      s.phone ?? '',
+                      s.taxNumber ?? '',
+                      s.bankName ?? '',
+                      s.iban ?? '',
+                      s.balance.toStringAsFixed(2),
+                    ];
+                  }).toList();
+                  CsvExportService.exportAndNotify(
+                    context,
+                    baseFileName:
+                        'OnPar_Tedarikci_Carileri_${DateFormat('yyyyMMdd').format(DateTime.now())}',
+                    headers: headers,
+                    rows: rows,
+                  );
+                },
+              );
+            },
+            orElse: () => const SizedBox.shrink(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Yenile',
+            onPressed: () => ref.invalidate(supplierProvider),
+          ),
+          if (isWide)
+            Padding(
+              padding: const EdgeInsets.only(right: 14, left: 6),
+              child: ElevatedButton.icon(
+                onPressed: () => _showSupplierModal(context, ref),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.energeticOrange,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.add_business_outlined, size: 17),
+                label: const Text('Tedarikçi Ekle'),
+              ),
+            ),
+        ],
       ),
       body: Column(
         children: [
-          // ── Search bar ────────────────────────────────────────────────────
           Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.surface(context),
+              border: Border(
+                bottom: BorderSide(color: AppColors.border(context)),
+              ),
+            ),
             child: TextField(
-              onChanged: (value) =>
-                  ref.read(supplierSearchQueryProvider.notifier).updateQuery(value),
+              onChanged: (value) => ref
+                  .read(supplierSearchQueryProvider.notifier)
+                  .updateQuery(value),
+              style: TextStyle(
+                fontSize: 13.5,
+                color: AppColors.textPrimary(context),
+                fontFeatures: ErpTheme.tabularFigures,
+              ),
               decoration: InputDecoration(
-                hintText: 'Toptancı Ara (İsim, Yetkili, Tel, Vergi No)...',
-                hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                prefixIcon: const Icon(Icons.search_rounded, color: AppColors.corporateNavy),
+                hintText: 'Tedarikçi Ara (Firma, Yetkili, Telefon, IBAN)...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
                 suffixIcon: searchQuery.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear, size: 20, color: Colors.grey),
+                        icon: const Icon(Icons.clear_rounded, size: 17),
                         onPressed: () {
-                          ref.read(supplierSearchQueryProvider.notifier).updateQuery('');
+                          ref
+                              .read(supplierSearchQueryProvider.notifier)
+                              .updateQuery('');
                         },
                       )
                     : null,
-                filled: true,
-                fillColor: AppColors.backgroundLight,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
               ),
             ),
           ),
-
           Expanded(
             child: filteredSuppliersAsync.when(
               data: (suppliers) {
@@ -482,147 +515,310 @@ class SuppliersPage extends ConsumerWidget {
                     return StateFeedbackWidget.empty(
                       icon: Icons.search_off_rounded,
                       title: 'Tedarikçi Bulunamadı',
-                      message: '"$searchQuery" aramasına uygun tedarikçi kaydı bulunamadı.',
+                      message:
+                          '"$searchQuery" aramasına uygun tedarikçi kaydı bulunamadı.',
                       actionLabel: 'Aramayı Temizle',
                       actionIcon: Icons.clear,
-                      onAction: () =>
-                          ref.read(supplierSearchQueryProvider.notifier).updateQuery(''),
+                      onAction: () => ref
+                          .read(supplierSearchQueryProvider.notifier)
+                          .updateQuery(''),
                     );
                   }
                   return StateFeedbackWidget.empty(
                     icon: Icons.local_shipping_outlined,
                     title: 'Tedarikçi Bulunmuyor',
-                    message: 'Sisteme kayıtlı herhangi bir toptancı / tedarikçi yok.',
+                    message:
+                        'Sisteme kayıtlı herhangi bir toptancı / tedarikçi yok.',
                     actionLabel: 'Yeni Tedarikçi Ekle',
                     actionIcon: Icons.add,
                     onAction: () => _showSupplierModal(context, ref),
                   );
                 }
 
+                final totalPayable = suppliers.fold<double>(
+                  0,
+                  (sum, s) => sum + (s.balance > 0 ? s.balance : 0),
+                );
+
+                if (isWide) {
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: ErpDataTable<Supplier>(
+                      items: suppliers,
+                      onRowTap: (s) => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SupplierDetailPage(supplier: s),
+                        ),
+                      ),
+                      columns: const [
+                        ErpTableColumn(label: 'Tedarikçi Firma', flex: 3),
+                        ErpTableColumn(label: 'Yetkili Kişi', flex: 2),
+                        ErpTableColumn(label: 'Telefon', fixedWidth: 136),
+                        ErpTableColumn(label: 'Banka / IBAN', flex: 3),
+                        ErpTableColumn(
+                          label: 'Durum',
+                          fixedWidth: 112,
+                          alignment: Alignment.centerRight,
+                        ),
+                        ErpTableColumn(
+                          label: 'Bakiye (₺)',
+                          fixedWidth: 140,
+                          alignment: Alignment.centerRight,
+                        ),
+                        ErpTableColumn(
+                          label: 'İşlem',
+                          fixedWidth: 80,
+                          alignment: Alignment.centerRight,
+                        ),
+                      ],
+                      rowBuilder: (ctx, s, _) {
+                        final hasDebt = s.balance > 0.01;
+                        final hasCredit = s.balance < -0.01;
+                        final statusColor = hasDebt
+                            ? AppColors.dangerRed
+                            : (hasCredit
+                                ? AppColors.accentBlue
+                                : AppColors.successGreen);
+                        final statusLabel = hasDebt
+                            ? 'Borçlu'
+                            : (hasCredit ? 'Alacaklı' : 'Kapalı');
+
+                        return [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: Text(
+                              s.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary(ctx),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Text(
+                              s.contactPerson?.isNotEmpty == true
+                                  ? s.contactPerson!
+                                  : '-',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textSecondary(ctx),
+                              ),
+                            ),
+                          ),
+                          s.phone?.isNotEmpty == true
+                              ? InkWell(
+                                  onTap: () => _makePhoneCall(ctx, s.phone!),
+                                  child: Text(
+                                    s.phone!,
+                                    style: ErpTheme.tabular(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.accentBlue,
+                                    ),
+                                  ),
+                                )
+                              : Text(
+                                  '-',
+                                  style: TextStyle(
+                                    color: AppColors.textTertiary(ctx),
+                                  ),
+                                ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: Text(
+                              [s.bankName, s.iban]
+                                  .where((e) => e != null && e.isNotEmpty)
+                                  .join(' • '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: ErpTheme.tabular(
+                                fontSize: 11.5,
+                                fontFamily: 'Consolas',
+                                color: AppColors.textTertiary(ctx),
+                              ),
+                            ),
+                          ),
+                          ErpStatusBadge(
+                            label: statusLabel,
+                            color: statusColor,
+                          ),
+                          Text(
+                            currencyFormat.format(s.balance.abs()),
+                            style: ErpTheme.tabular(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: statusColor,
+                            ),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: Icon(
+                                  Icons.edit_outlined,
+                                  size: 16,
+                                  color: AppColors.textSecondary(ctx),
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                padding: EdgeInsets.zero,
+                                tooltip: 'Düzenle',
+                                onPressed: () => _showSupplierModal(
+                                  ctx,
+                                  ref,
+                                  existingSupplier: s,
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 16,
+                                  color: AppColors.dangerRed,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                padding: EdgeInsets.zero,
+                                tooltip: 'Arşivle / Sil',
+                                onPressed: () => _confirmDelete(ctx, ref, s),
+                              ),
+                            ],
+                          ),
+                        ];
+                      },
+                      footer: Row(
+                        children: [
+                          Text(
+                            'Toplam Tedarikçi: ${suppliers.length}',
+                            style: ErpTheme.tabular(
+                              fontSize: 11.5,
+                              color: AppColors.textSecondary(context),
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Toplam Ödenecek Borç: ${currencyFormat.format(totalPayable)}',
+                            style: ErpTheme.tabular(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.dangerRed,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
                 return RefreshIndicator(
-                  color: AppColors.energeticOrange,
                   onRefresh: () async => ref.invalidate(supplierProvider),
                   child: ListView.builder(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 88),
                     itemCount: suppliers.length,
                     itemBuilder: (context, index) {
                       final supplier = suppliers[index];
+                      final hasDebt = supplier.balance > 0.01;
                       return Card(
-                        elevation: 1,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
+                        margin: const EdgeInsets.only(bottom: 8),
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => _showSupplierDetailsModal(context, supplier),
+                          borderRadius:
+                              BorderRadius.circular(ErpTheme.cardRadius),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  SupplierDetailPage(supplier: supplier),
+                            ),
+                          ),
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor: AppColors.corporateNavy.withValues(alpha: 0.10),
-                                child: const Icon(Icons.business,
-                                    color: AppColors.corporateNavy),
-                              ),
-                              title: Text(
-                                supplier.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                  color: AppColors.corporateNavy,
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        supplier.name,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                          color: AppColors.textPrimary(context),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        supplier.contactPerson ??
+                                            supplier.phone ??
+                                            'Tedarikçi',
+                                        style: ErpTheme.tabular(
+                                          fontSize: 12,
+                                          color:
+                                              AppColors.textSecondary(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const SizedBox(height: 6),
-                                  if (supplier.contactPerson != null &&
-                                      supplier.contactPerson!.isNotEmpty)
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      currencyFormat.format(supplier.balance),
+                                      style: ErpTheme.tabular(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14.5,
+                                        color: hasDebt
+                                            ? AppColors.dangerRed
+                                            : AppColors.successGreen,
+                                      ),
+                                    ),
                                     Row(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(Icons.person_outline,
-                                            size: 14, color: Colors.grey),
-                                        const SizedBox(width: 4),
-                                        Text(supplier.contactPerson!,
-                                            style: const TextStyle(fontSize: 13)),
+                                        IconButton(
+                                          icon: const Icon(
+                                            Icons.edit_outlined,
+                                            size: 17,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => _showSupplierModal(
+                                            context,
+                                            ref,
+                                            existingSupplier: supplier,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                            size: 17,
+                                            color: AppColors.dangerRed,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => _confirmDelete(
+                                            context,
+                                            ref,
+                                            supplier,
+                                          ),
+                                        ),
                                       ],
                                     ),
-                                  if (supplier.phone != null && supplier.phone!.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: InkWell(
-                                        onTap: () =>
-                                            _makePhoneCall(context, supplier.phone!),
-                                        borderRadius: BorderRadius.circular(4),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.phone,
-                                                size: 14, color: Colors.blue),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              supplier.phone!,
-                                              style: const TextStyle(
-                                                color: Colors.blue,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 13,
-                                                decoration: TextDecoration.underline,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  if (supplier.taxNumber != null &&
-                                      supplier.taxNumber!.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                        'VKN: ${supplier.taxNumber}${supplier.taxOffice != null ? " (${supplier.taxOffice})" : ""}',
-                                        style: TextStyle(
-                                          color: Colors.grey[600],
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                  if (supplier.notes != null && supplier.notes!.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                        'Not: ${supplier.notes}',
-                                        style: const TextStyle(
-                                          color: AppColors.textDark,
-                                          fontStyle: FontStyle.italic,
-                                          fontSize: 12,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.edit_outlined,
-                                        color: AppColors.energeticOrange),
-                                    tooltip: 'Düzenle',
-                                    onPressed: () => _showSupplierModal(
-                                      context,
-                                      ref,
-                                      existingSupplier: supplier,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline,
-                                        color: AppColors.dangerRed),
-                                    tooltip: 'Sil',
-                                    onPressed: () =>
-                                        _confirmDelete(context, ref, supplier),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -631,27 +827,23 @@ class SuppliersPage extends ConsumerWidget {
                   ),
                 );
               },
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.corporateNavy),
-              ),
-              error: (err, stack) => StateFeedbackWidget.error(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => StateFeedbackWidget.error(
                 error: err,
-                onRetry: () => ref.refresh(supplierProvider),
+                onRetry: () => ref.invalidate(supplierProvider),
               ),
             ),
           ),
         ],
       ),
-      // ONE FloatingActionButton — no AppBar add icon
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'suppliers_fab',
-        onPressed: () => _showSupplierModal(context, ref),
-        backgroundColor: AppColors.corporateNavy,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Tedarikçi Ekle',
-            style: TextStyle(fontWeight: FontWeight.w600)),
-      ),
+      floatingActionButton: isWide
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'suppliers_fab',
+              onPressed: () => _showSupplierModal(context, ref),
+              icon: const Icon(Icons.add_rounded, size: 20),
+              label: const Text('Tedarikçi Ekle'),
+            ),
     );
   }
 }

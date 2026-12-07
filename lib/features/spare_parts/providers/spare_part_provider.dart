@@ -75,7 +75,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
     }
   }
 
-  Future<void> addPart(SparePart newPart) async {
+  Future<SparePart> addPart(SparePart newPart) async {
     try {
       final repository = ref.read(sparePartRepositoryProvider);
       final createdPart = await repository.addSparePart(newPart);
@@ -85,7 +85,9 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
 
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
+      ref.invalidate(criticalSparePartsProvider);
       ref.invalidateSelf();
+      return createdPart;
     } catch (e) {
       rethrow;
     }
@@ -103,6 +105,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
 
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
+      ref.invalidate(criticalSparePartsProvider);
       ref.invalidateSelf();
     } catch (e) {
       rethrow;
@@ -116,9 +119,10 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
 
       final currentList = state.value ?? [];
       state = AsyncValue.data(currentList.where((p) => p.id != partId).toList());
-      
+
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
+      ref.invalidate(criticalSparePartsProvider);
       ref.invalidateSelf();
     } catch (e) {
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -129,15 +133,17 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
     try {
       final repository = ref.read(sparePartRepositoryProvider);
       await repository.recordSale(record);
-      
+      ref.invalidate(offlineQueueCountProvider);
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
+      ref.invalidate(criticalSparePartsProvider);
       ref.invalidate(dailySalesProvider);
       ref.invalidate(monthlySalesProvider);
       ref.invalidateSelf();
     } catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
         await OfflineSyncManager().enqueueSale(record);
+        ref.invalidate(offlineQueueCountProvider);
         return;
       }
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -148,15 +154,17 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
     try {
       final repository = ref.read(sparePartRepositoryProvider);
       await repository.recordBulkSale(records);
-
+      ref.invalidate(offlineQueueCountProvider);
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
+      ref.invalidate(criticalSparePartsProvider);
       ref.invalidate(dailySalesProvider);
       ref.invalidate(monthlySalesProvider);
       ref.invalidateSelf();
     } catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
         await OfflineSyncManager().enqueueBulkSale(records);
+        ref.invalidate(offlineQueueCountProvider);
         return;
       }
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -309,12 +317,23 @@ final brandSummaryProvider = FutureProvider<List<Map<String, dynamic>>>((ref) as
   return await repo.getBrandsSummary();
 });
 
+/// Veritabanındaki TÜM kritik ve tükenen parçaları (ilk 50 sayfa sınırına takılmadan, arama sorgusundan bağımsız) getirir.
+final criticalSparePartsProvider = FutureProvider<List<SparePart>>((ref) async {
+  final repo = ref.read(sparePartRepositoryProvider);
+  return await repo.getSpareParts(criticalOnly: true, limit: 500);
+});
+
 final dailySalesProvider = FutureProvider<List<SaleRecord>>((ref) async {
   final repository = ref.read(sparePartRepositoryProvider);
   final allSales = await repository.getSalesHistory();
   final now = DateTime.now();
   final startOfDay = DateTime(now.year, now.month, now.day);
-  return allSales.where((s) => s.createdAt != null && s.createdAt!.isAfter(startOfDay)).toList();
+  final endOfDay = startOfDay.add(const Duration(days: 1));
+  return allSales.where((s) {
+    if (s.createdAt == null) return false;
+    final local = s.createdAt!.toLocal();
+    return !local.isBefore(startOfDay) && local.isBefore(endOfDay);
+  }).toList();
 });
 
 class SelectedMonthNotifier extends Notifier<DateTime> {
@@ -336,7 +355,8 @@ final monthlySalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((ref) 
   final endOfMonth = DateTime(selectedMonth.year, selectedMonth.month + 1, 1);
   final filteredSales = allSales.where((sale) {
     if (sale.createdAt == null) return false;
-    return sale.createdAt!.isAfter(startOfMonth.subtract(const Duration(days: 1))) && sale.createdAt!.isBefore(endOfMonth);
+    final local = sale.createdAt!.toLocal();
+    return !local.isBefore(startOfMonth) && local.isBefore(endOfMonth);
   }).toList();
   filteredSales.sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
   return filteredSales;

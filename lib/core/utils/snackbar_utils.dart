@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../constants/app_colors.dart';
 
 /// Global ScaffoldMessengerKey: Context bulunmayan yerlerden (Interceptor, Servisler)
 /// doğrudan kurumsal bildirim gösterebilmek için kullanılır.
@@ -6,10 +7,10 @@ final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
 
 /// Global NavigatorKey: Context bulunmayan yerlerden (Interceptor, Arka Plan Servisleri)
-/// doğrudan navigasyon yönlendirmesi (Örn: Oturum süresi dolunca Login sayfasına geçiş) yapmak için kullanılır.
+/// doğrudan navigasyon yönlendirmesi yapmak için kullanılır.
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
-/// On-Par Otomotiv Kurumsal Bildirim Motoru
+/// On-Par & Toros Otomotiv Kurumsal Bildirim Motoru (Keskin 8px Geometri & Sıfır Bulanık Gölge)
 class AppSnackBar {
   static void showSuccess(
     BuildContext? context,
@@ -22,8 +23,8 @@ class AppSnackBar {
     _show(
       context: context,
       message: message,
-      backgroundColor: const Color(0xFF1B5E20), // Koyu Yeşil
-      icon: Icons.check_circle_outline,
+      accentColor: AppColors.successGreen,
+      icon: Icons.check_circle_outline_rounded,
       actionLabel: actionLabel,
       onAction: onAction,
       duration: duration,
@@ -41,8 +42,8 @@ class AppSnackBar {
     _show(
       context: context,
       message: message,
-      backgroundColor: const Color(0xFFB71C1C), // Kurumsal Kırmızı
-      icon: Icons.error_outline,
+      accentColor: AppColors.dangerRed,
+      icon: Icons.error_outline_rounded,
       actionLabel: onRetry != null ? 'Tekrar Dene' : null,
       onAction: onRetry,
       duration: duration,
@@ -59,7 +60,7 @@ class AppSnackBar {
     _show(
       context: context,
       message: message,
-      backgroundColor: const Color(0xFFE65100), // Koyu Turuncu
+      accentColor: AppColors.energeticOrange,
       icon: Icons.warning_amber_rounded,
       duration: duration,
       behavior: behavior,
@@ -75,8 +76,8 @@ class AppSnackBar {
     _show(
       context: context,
       message: message,
-      backgroundColor: const Color(0xFF263238), // BlueGrey Dark
-      icon: Icons.info_outline,
+      accentColor: AppColors.accentBlue,
+      icon: Icons.info_outline_rounded,
       duration: duration,
       behavior: behavior,
     );
@@ -91,7 +92,7 @@ class AppSnackBar {
     _show(
       context: context,
       message: message,
-      backgroundColor: const Color(0xFF37474F), // Slate Grey
+      accentColor: AppColors.warningAmber,
       icon: Icons.wifi_off_rounded,
       duration: duration,
       behavior: behavior,
@@ -101,7 +102,7 @@ class AppSnackBar {
   static void _show({
     required BuildContext? context,
     required String message,
-    required Color backgroundColor,
+    required Color accentColor,
     required IconData icon,
     String? actionLabel,
     VoidCallback? onAction,
@@ -115,23 +116,30 @@ class AppSnackBar {
     final isFloating = effectiveBehavior == SnackBarBehavior.floating;
 
     final snackBar = SnackBar(
-      elevation: 6,
+      elevation: 0,
       behavior: effectiveBehavior,
-      margin: isFloating ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12) : null,
-      shape: isFloating ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)) : null,
-      backgroundColor: backgroundColor,
+      margin: isFloating
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+          : null,
+      shape: isFloating
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(color: accentColor.withValues(alpha: 0.45), width: 1),
+            )
+          : null,
+      backgroundColor: AppColors.corporateNavy,
       duration: duration,
       content: Row(
         children: [
-          Icon(icon, color: Colors.white, size: 24),
-          const SizedBox(width: 12),
+          Icon(icon, color: accentColor, size: 20),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
               style: const TextStyle(
                 color: Colors.white,
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                fontSize: 13,
               ),
             ),
           ),
@@ -140,7 +148,7 @@ class AppSnackBar {
       action: actionLabel != null
           ? SnackBarAction(
               label: actionLabel,
-              textColor: Colors.yellowAccent,
+              textColor: AppColors.energeticOrange,
               onPressed: onAction ?? () {},
             )
           : null,

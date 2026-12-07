@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:simple_barcode_scanner/simple_barcode_scanner.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/hardware_barcode_service.dart';
+import '../../../core/services/printer_service.dart';
+import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/spare_part_model.dart';
@@ -29,7 +30,7 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
   final _barcodeController = TextEditingController();
   final _brandController = TextEditingController();
   final _vehiclesController = TextEditingController();
-  final _locationController = TextEditingController(); // RAF KONUMU EKLENDİ
+  final _locationController = TextEditingController();
   final _buyPriceController = TextEditingController();
   final _sellPriceController = TextEditingController();
   final _criticalStockController = TextEditingController(text: '5');
@@ -37,7 +38,9 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
   String? _selectedSupplierId;
   bool _isLoading = false;
   bool _isAiLoading = false;
-  StreamSubscription<String>? _barcodeSubscription;
+  bool _barcodeHighlighted = false;
+  VoidCallback? _unregisterBarcodeHandler;
+  Timer? _highlightTimer;
 
   @override
   void initState() {
@@ -45,32 +48,55 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
     HardwareBarcodeService().isGlobalModalSuppressed = true;
 
     if (widget.initialBarcode != null && widget.initialBarcode!.isNotEmpty) {
-      _barcodeController.text = widget.initialBarcode!;
+      final initialCode = widget.initialBarcode!.trim();
+      _barcodeController.text = initialCode;
+      // Saf 13 haneli EAN barkodu değilse OEM kodu formatı olarak OEM alanını da destekle
+      if (!PrinterService.isValidEan13(initialCode)) {
+        _oemController.text = initialCode;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _fetchAiSmartBarcode();
       });
     }
 
-    _barcodeSubscription =
-        HardwareBarcodeService().onBarcodeScanned.listen((scannedBarcode) {
-      if (mounted) {
+    _unregisterBarcodeHandler = HardwareBarcodeService().registerScopedHandler(
+      debugLabel: 'Yeni Parça Kartı',
+      contextGetter: () => context,
+      onBarcode: (scannedBarcode) {
+        if (!mounted) return false;
+        // Yeni Parça Ekleme sayfasındayken barkod kutusuna tıklamaya gerek kalmadan
+        // okutulan barkod doğrudan Barkod alanını günceller.
+        final code = scannedBarcode.trim();
         setState(() {
-          _barcodeController.text = scannedBarcode.trim();
+          _barcodeController.text = code;
+          if (_oemController.text.trim().isEmpty &&
+              !PrinterService.isValidEan13(code)) {
+            _oemController.text = code;
+          }
+          _barcodeHighlighted = true;
         });
-        HapticFeedback.mediumImpact();
-        SystemSound.play(SystemSoundType.click);
+        _highlightTimer?.cancel();
+        _highlightTimer = Timer(const Duration(milliseconds: 1400), () {
+          if (mounted) setState(() => _barcodeHighlighted = false);
+        });
+
         AppSnackBar.showSuccess(
           context,
-          'Barkod okundu: ${scannedBarcode.trim()}',
+          'Barkod okundu: $code',
           behavior: SnackBarBehavior.fixed,
         );
-      }
-    });
+        if (_nameController.text.trim().isEmpty && !_isAiLoading) {
+          _fetchAiSmartBarcode();
+        }
+        return true;
+      },
+    );
   }
 
   @override
   void dispose() {
-    _barcodeSubscription?.cancel();
+    _highlightTimer?.cancel();
+    _unregisterBarcodeHandler?.call();
     HardwareBarcodeService().isGlobalModalSuppressed = false;
 
     _nameController.dispose();
@@ -78,7 +104,7 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
     _barcodeController.dispose();
     _brandController.dispose();
     _vehiclesController.dispose();
-    _locationController.dispose(); // RAF KONUMU TEMİZLENDİ
+    _locationController.dispose();
     _buyPriceController.dispose();
     _sellPriceController.dispose();
     _criticalStockController.dispose();
@@ -87,32 +113,21 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
 
   Future<void> _scanBarcodeWithCamera() async {
     try {
-      final res = await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => const SimpleBarcodeScannerPage(
-            scanType: ScanType.barcode,
-            isShowFlashIcon: true,
-          ),
-        ),
-      );
-
-      if (res is String && res.isNotEmpty && res != '-1') {
+      final res = await HardwareBarcodeService().scanWithCamera(context);
+      if (!mounted) return;
+      if (res != null && res.isNotEmpty) {
         setState(() {
-          _barcodeController.text = res.trim();
+          _barcodeController.text = res;
         });
         HapticFeedback.mediumImpact();
         SystemSound.play(SystemSoundType.click);
-        if (mounted) {
-          AppSnackBar.showSuccess(
-            context,
-            'Barkod kameradan okundu: ${res.trim()}',
-            behavior: SnackBarBehavior.fixed,
-          );
-        }
+        AppSnackBar.showSuccess(
+          context,
+          'Barkod kameradan okundu: $res',
+          behavior: SnackBarBehavior.fixed,
+        );
       }
     } catch (e) {
-      debugPrint('Kamera hatası: $e');
       if (mounted) {
         AppSnackBar.showError(
           context,
@@ -129,10 +144,9 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
     final name = _nameController.text.trim();
 
     if (barcode.isEmpty && name.isEmpty) {
-      FocusManager.instance.primaryFocus?.unfocus();
       AppSnackBar.showWarning(
         context,
-        'Yapay zekanın analiz edebilmesi için önce bir barkod okutun veya parça adı girin.',
+        'Otomatik analiz için önce bir barkod okutun veya parça adı girin.',
         behavior: SnackBarBehavior.fixed,
       );
       return;
@@ -146,17 +160,20 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
         barcode.isNotEmpty ? barcode : name,
         promptHint: name.isNotEmpty ? name : null,
       );
+      if (!mounted) return;
 
       setState(() {
         if (data['brand'] != null && data['brand'].toString().isNotEmpty) {
           _brandController.text = data['brand'].toString();
         }
-        if (data['oem_code'] != null && data['oem_code'].toString().isNotEmpty) {
+        if (data['oem_code'] != null &&
+            data['oem_code'].toString().isNotEmpty) {
           _oemController.text = data['oem_code'].toString();
         }
         final partTitle = data['name'] ?? data['product_type'];
         if (partTitle != null && partTitle.toString().isNotEmpty) {
-          if (_nameController.text.trim().isEmpty || _nameController.text == barcode) {
+          if (_nameController.text.trim().isEmpty ||
+              _nameController.text == barcode) {
             _nameController.text = partTitle.toString();
           }
         }
@@ -173,16 +190,20 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
           }
         }
         if (data['estimated_buy_price'] != null) {
-          final buyP = num.tryParse(data['estimated_buy_price'].toString()) ?? 0;
+          final buyP =
+              num.tryParse(data['estimated_buy_price'].toString()) ?? 0;
           if (buyP > 0 &&
-              (_buyPriceController.text.isEmpty || _buyPriceController.text == '0')) {
+              (_buyPriceController.text.isEmpty ||
+                  _buyPriceController.text == '0')) {
             _buyPriceController.text = buyP.toStringAsFixed(2);
           }
         }
         if (data['estimated_sell_price'] != null) {
-          final sellP = num.tryParse(data['estimated_sell_price'].toString()) ?? 0;
+          final sellP =
+              num.tryParse(data['estimated_sell_price'].toString()) ?? 0;
           if (sellP > 0 &&
-              (_sellPriceController.text.isEmpty || _sellPriceController.text == '0')) {
+              (_sellPriceController.text.isEmpty ||
+                  _sellPriceController.text == '0')) {
             _sellPriceController.text = sellP.toStringAsFixed(2);
           }
         }
@@ -190,19 +211,17 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
 
       HapticFeedback.mediumImpact();
       if (mounted) {
-        FocusManager.instance.primaryFocus?.unfocus();
         AppSnackBar.showSuccess(
           context,
-          '✨ Gemini AI: Parça bilgileri, Marka ve OEM başarıyla dolduruldu!',
+          'Parça bilgileri, Marka ve OEM otomatik olarak dolduruldu.',
           behavior: SnackBarBehavior.fixed,
         );
       }
     } catch (e) {
       if (mounted) {
-        FocusManager.instance.primaryFocus?.unfocus();
         AppSnackBar.showError(
           context,
-          'Yapay zeka analiz hatası: ${DioErrorHandler.getErrorMessage(e)}',
+          'Otomatik analiz hatası: ${DioErrorHandler.getErrorMessage(e)}',
           behavior: SnackBarBehavior.fixed,
         );
       }
@@ -213,7 +232,6 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
     }
   }
 
-  // ─── MÜHENDİSLİK (DOKUNULMAMASI GEREKEN KISIM) ─────────────────────────────
   Future<void> _submitForm() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
@@ -228,24 +246,47 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
 
       final newPart = SparePart(
         name: _nameController.text.trim(),
-        oemCode: _oemController.text.trim().isEmpty ? null : _oemController.text.trim(),
-        barcode: _barcodeController.text.trim().isEmpty ? null : _barcodeController.text.trim(),
-        brand: _brandController.text.trim().isEmpty ? null : _brandController.text.trim(),
+        oemCode: _oemController.text.trim().isEmpty
+            ? null
+            : _oemController.text.trim(),
+        barcode: _barcodeController.text.trim().isEmpty
+            ? null
+            : _barcodeController.text.trim(),
+        brand: _brandController.text.trim().isEmpty
+            ? null
+            : _brandController.text.trim(),
         compatibleVehicles: vehiclesList,
-        location: _locationController.text.trim().isEmpty ? null : _locationController.text.trim(), // RAF KONUMU VERİTABANINA BAĞLANDI
-        buyPrice: double.tryParse(_buyPriceController.text.replaceAll(',', '.').trim()) ?? 0.0,
-        sellPrice: double.tryParse(_sellPriceController.text.replaceAll(',', '.').trim()) ?? 0.0,
+        location: _locationController.text.trim().isEmpty
+            ? null
+            : _locationController.text.trim(),
+        buyPrice: double.tryParse(
+              _buyPriceController.text.replaceAll(',', '.').trim(),
+            ) ??
+            0.0,
+        sellPrice: double.tryParse(
+              _sellPriceController.text.replaceAll(',', '.').trim(),
+            ) ??
+            0.0,
         stockQuantity: 0,
-        criticalStockLevel: int.tryParse(_criticalStockController.text.trim()) ?? 5,
+        criticalStockLevel:
+            int.tryParse(_criticalStockController.text.trim()) ?? 5,
         supplierId: _selectedSupplierId,
       );
 
-      await ref.read(sparePartsProvider.notifier).addPart(newPart);
+      final createdPart =
+          await ref.read(sparePartsProvider.notifier).addPart(newPart);
 
       if (mounted) {
         setState(() => _isLoading = false);
         Navigator.pop(context);
-        PrintLabelBottomSheet.show(context, part: newPart, isNewRegistration: false);
+        final rootCtx = rootNavigatorKey.currentContext;
+        if (rootCtx != null && rootCtx.mounted) {
+          PrintLabelBottomSheet.show(
+            rootCtx,
+            part: createdPart,
+            isNewRegistration: true,
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -258,26 +299,12 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
       }
     }
   }
-  // ────────────────────────────────────────────────────────────────────────────
 
-  // ── Shared input decoration ─────────────────────────────────────────────────
   InputDecoration _inputDec(String label, {IconData? icon, String? hint}) {
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      labelStyle: const TextStyle(color: AppColors.textDark),
-      prefixIcon: icon != null ? Icon(icon, color: AppColors.corporateNavy, size: 20) : null,
-      filled: true,
-      fillColor: Colors.white,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: Colors.grey.shade200),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.corporateNavy),
-      ),
+      prefixIcon: icon != null ? Icon(icon, size: 18) : null,
     );
   }
 
@@ -285,342 +312,427 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
   Widget build(BuildContext context) {
     final suppliersAsync = ref.watch(supplierProvider);
 
-    return Theme(
-      data: Theme.of(context).copyWith(
-        snackBarTheme: Theme.of(context).snackBarTheme.copyWith(
-              behavior: SnackBarBehavior.fixed,
-            ),
+    return Scaffold(
+      backgroundColor: AppColors.bg(context),
+      appBar: AppBar(
+        title: const Text('Yeni Yedek Parça Kartı'),
       ),
-      child: Scaffold(
-        backgroundColor: AppColors.backgroundLight,
-        appBar: AppBar(
-          title: const Text('Yeni Parça Ekle'),
-        ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16.0),
-          children: [
-            // ── Section: Temel Bilgiler ────────────────────────────────────
-            _sectionHeader('Temel Bilgiler', Icons.inventory_2_outlined),
-            const SizedBox(height: 10),
-
-            TextFormField(
-              controller: _barcodeController,
-              decoration: InputDecoration(
-                labelText: 'Barkod veya OEM Kodu (Opsiyonel)',
-                hintText: 'Okutun veya boş bırakın, sistem otomatik üretir',
-                labelStyle: const TextStyle(color: AppColors.textDark),
-                prefixIcon: IconButton(
-                  icon: const Icon(Icons.qr_code_scanner, color: AppColors.corporateNavy),
-                  tooltip: 'Barkod Okuyucu / Kamera',
-                  onPressed: _scanBarcodeWithCamera,
-                ),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.camera_alt, color: AppColors.corporateNavy),
-                  tooltip: 'Kamera ile Tara',
-                  onPressed: _scanBarcodeWithCamera,
-                ),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: Colors.grey.shade200),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: AppColors.corporateNavy),
-                ),
-              ),
-              validator: (value) => null,
-            ),
-            const SizedBox(height: 10),
-
-            _buildAiAssistantCard(),
-            const SizedBox(height: 12),
-
-            // ── Supplier dropdown ─────────────────────────────────────────
-            suppliersAsync.when(
-              data: (suppliers) {
-                return DropdownButtonFormField<String?>(
-                  initialValue: _selectedSupplierId,
-                  decoration: InputDecoration(
-                    labelText: 'Tedarikçi / Toptancı',
-                    labelStyle: const TextStyle(color: AppColors.textDark),
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: Colors.grey.shade200),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: AppColors.corporateNavy),
-                    ),
-                    prefixIcon: const Icon(Icons.local_shipping_outlined,
-                        color: AppColors.corporateNavy),
-                    helperText: suppliers.isEmpty
-                        ? 'Henüz kayıtlı tedarikçi yok (İsteğe bağlı parça ekleyebilirsiniz)'
-                        : 'Ürünün temin edildiği toptancıyı seçin',
-                    helperStyle: TextStyle(
-                      color: suppliers.isEmpty ? Colors.amber[800] : Colors.grey[600],
-                      fontSize: 11,
-                    ),
-                  ),
-                  hint: const Text('Tedarikçi Seçin (İsteğe Bağlı)'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('Tedarikçi Belirtilmemiş (Yok)'),
-                    ),
-                    ...suppliers.map((supplier) {
-                      return DropdownMenuItem<String?>(
-                        value: supplier.id,
-                        child: Text(supplier.name),
-                      );
-                    }),
-                  ],
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedSupplierId = value;
-                    });
-                  },
-                );
-              },
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.0),
-                child: LinearProgressIndicator(
-                    color: AppColors.corporateNavy, minHeight: 3),
-              ),
-              error: (e, stack) => DropdownButtonFormField<String?>(
-                initialValue: null,
-                decoration: InputDecoration(
-                  labelText: 'Tedarikçi / Toptancı',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  prefixIcon: const Icon(Icons.local_shipping_outlined,
-                      color: AppColors.corporateNavy),
-                  helperText:
-                      'Tedarikçi listesi yüklenemedi ancak parça eklemeye devam edebilirsiniz',
-                  helperStyle: const TextStyle(color: Colors.orange, fontSize: 11),
-                ),
-                items: const [
-                  DropdownMenuItem<String?>(
-                    value: null,
-                    child: Text('Tedarikçi Belirtilmemiş (Sunucu Çevrimdışı)'),
-                  ),
-                ],
-                onChanged: (_) {},
-              ),
-            ),
-
-            const SizedBox(height: 12),
-            Row(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 880),
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
               children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _oemController,
-                    textInputAction: TextInputAction.next,
-                    decoration: _inputDec('OEM Kodu'),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface(context),
+                    borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+                    border: Border.all(color: AppColors.border(context)),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _nameController,
-                    textInputAction: TextInputAction.next,
-                    decoration: _inputDec('Parça Adı'),
-                    validator: (val) => val == null || val.isEmpty ? 'Gerekli' : null,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _brandController,
-              textInputAction: TextInputAction.next,
-              decoration: _inputDec('Marka', icon: Icons.label_outline),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _vehiclesController,
-              textInputAction: TextInputAction.next,
-              decoration: _inputDec(
-                'Uyumlu Araçlar',
-                icon: Icons.directions_car_outlined,
-                hint: 'Örn: Megane 4, Egea',
-              ),
-            ),
-            
-            // RAF KONUMU UI KUTUSU EKLENDİ
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _locationController,
-              textInputAction: TextInputAction.next,
-              decoration: _inputDec(
-                'Raf Konumu',
-                icon: Icons.place_outlined,
-                hint: 'Örn: A-12-03',
-              ),
-            ),
-
-            const SizedBox(height: 24),
-            // ── Section: Fiyat ve Uyarılar ────────────────────────────────
-            _sectionHeader('Fiyat ve Uyarılar', Icons.attach_money),
-            const SizedBox(height: 10),
-
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _buyPriceController,
-                    textInputAction: TextInputAction.next,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: _inputDec('Alış Fiyatı (₺)', icon: Icons.arrow_downward),
-                    validator: (val) =>
-                        val == null || val.isEmpty ? 'Gerekli' : null,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _sellPriceController,
-                    textInputAction: TextInputAction.next,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: _inputDec('Satış Fiyatı (₺)', icon: Icons.arrow_upward),
-                    validator: (val) =>
-                        val == null || val.isEmpty ? 'Gerekli' : null,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _criticalStockController,
-              textInputAction: TextInputAction.done,
-              keyboardType: TextInputType.number,
-              decoration: _inputDec(
-                'Kritik Sınır Uyarı Seviyesi',
-                icon: Icons.warning_amber_outlined,
-                hint: 'Örn: 5',
-              ),
-              validator: (val) =>
-                  val == null || val.isEmpty ? 'Gerekli' : null,
-            ),
-
-            const SizedBox(height: 32),
-
-            // ── Save button ───────────────────────────────────────────────
-            SizedBox(
-              height: 52,
-              child: ElevatedButton(
-                onPressed: _isLoading ? null : _submitForm,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.corporateNavy,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                child: _isLoading
-                    ? const SizedBox(
-                        height: 22,
-                        width: 22,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Text(
-                        'Parçayı Kaydet',
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sectionHeader(
+                        context,
+                        'TEMEL PARÇA & KATALOG BİLGİLERİ',
+                        Icons.inventory_2_outlined,
                       ),
-              ),
+                      const SizedBox(height: 12),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        decoration: BoxDecoration(
+                          borderRadius:
+                              BorderRadius.circular(ErpTheme.inputRadius),
+                          boxShadow: _barcodeHighlighted
+                              ? [
+                                  BoxShadow(
+                                    color: AppColors.energeticOrange
+                                        .withValues(alpha: 0.28),
+                                    blurRadius: 8,
+                                    spreadRadius: 1,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: TextFormField(
+                          controller: _barcodeController,
+                          textInputAction: TextInputAction.search,
+                          onFieldSubmitted: (raw) {
+                            final cleaned = HardwareBarcodeService
+                                .normalizeScannedBarcode(raw);
+                            if (cleaned.isNotEmpty) {
+                              _barcodeController.text = cleaned;
+                              if (_oemController.text.trim().isEmpty &&
+                                  !PrinterService.isValidEan13(cleaned)) {
+                                _oemController.text = cleaned;
+                              }
+                            }
+                            _fetchAiSmartBarcode();
+                          },
+                          style: ErpTheme.tabular(
+                            fontSize: 13.5,
+                            fontFamily: 'Consolas',
+                            color: AppColors.textPrimary(context),
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Barkod veya OEM Kodu (Opsiyonel)',
+                            hintText:
+                                'USB barkod okuyucuyla okutun veya boş bırakın',
+                            prefixIcon: IconButton(
+                              icon: Icon(
+                                Icons.qr_code_scanner,
+                                size: 18,
+                                color: _barcodeHighlighted
+                                    ? AppColors.energeticOrange
+                                    : null,
+                              ),
+                              tooltip: 'Barkod Okuyucu / Kamera',
+                              onPressed: _scanBarcodeWithCamera,
+                            ),
+                            suffixIcon:
+                                !HardwareBarcodeService.isDesktopPlatform
+                                    ? IconButton(
+                                        icon: const Icon(
+                                          Icons.camera_alt_outlined,
+                                          size: 18,
+                                        ),
+                                        tooltip: 'Kamera ile Tara',
+                                        onPressed: _scanBarcodeWithCamera,
+                                      )
+                                    : null,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _buildAiAssistantCard(context),
+                      const SizedBox(height: 12),
+
+                      suppliersAsync.when(
+                        data: (suppliers) {
+                          return DropdownButtonFormField<String?>(
+                            initialValue: _selectedSupplierId,
+                            decoration: InputDecoration(
+                              labelText: 'Tedarikçi / Toptancı',
+                              prefixIcon: const Icon(
+                                Icons.local_shipping_outlined,
+                                size: 18,
+                              ),
+                              helperText: suppliers.isEmpty
+                                  ? 'Kayıtlı tedarikçi yok (isteğe bağlı)'
+                                  : 'Ürünün temin edildiği cariyi seçin',
+                            ),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text('Tedarikçi Belirtilmemiş'),
+                              ),
+                              ...suppliers.map((supplier) {
+                                return DropdownMenuItem<String?>(
+                                  value: supplier.id,
+                                  child: Text(supplier.name),
+                                );
+                              }),
+                            ],
+                            onChanged: (value) =>
+                                setState(() => _selectedSupplierId = value),
+                          );
+                        },
+                        loading: () => const LinearProgressIndicator(minHeight: 2),
+                        error: (_, _) => const SizedBox.shrink(),
+                      ),
+                      const SizedBox(height: 12),
+
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _oemController,
+                              textInputAction: TextInputAction.next,
+                              style: ErpTheme.tabular(
+                                fontSize: 13.5,
+                                fontFamily: 'Consolas',
+                                color: AppColors.textPrimary(context),
+                              ),
+                              decoration: _inputDec('OEM Kodu'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: TextFormField(
+                              controller: _nameController,
+                              textInputAction: TextInputAction.next,
+                              decoration: _inputDec('Parça Adı *'),
+                              validator: (val) => val == null || val.isEmpty
+                                  ? 'Parça adı zorunludur'
+                                  : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _brandController,
+                              textInputAction: TextInputAction.next,
+                              decoration: _inputDec(
+                                'Marka',
+                                icon: Icons.label_outline,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _locationController,
+                              textInputAction: TextInputAction.next,
+                              style: ErpTheme.tabular(
+                                fontSize: 13.5,
+                                color: AppColors.textPrimary(context),
+                              ),
+                              decoration: _inputDec(
+                                'Raf Konumu',
+                                icon: Icons.shelves,
+                                hint: 'Örn: A-12-03',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _vehiclesController,
+                        textInputAction: TextInputAction.next,
+                        decoration: _inputDec(
+                          'Uyumlu Araçlar',
+                          icon: Icons.directions_car_outlined,
+                          hint: 'Örn: Megane 4, Fiat Egea, Clio 5',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface(context),
+                    borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+                    border: Border.all(color: AppColors.border(context)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sectionHeader(
+                        context,
+                        'FİYATLANDIRMA VE STOK EŞİĞİ',
+                        Icons.payments_outlined,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _buyPriceController,
+                              textInputAction: TextInputAction.next,
+                              style: ErpTheme.tabular(
+                                fontSize: 14,
+                                color: AppColors.textPrimary(context),
+                              ),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: _inputDec(
+                                'Alış Fiyatı (₺) *',
+                                icon: Icons.south_west_rounded,
+                              ),
+                              validator: (val) {
+                                if (val == null || val.trim().isEmpty) {
+                                  return 'Gerekli';
+                                }
+                                final p = double.tryParse(
+                                  val.replaceAll(',', '.').trim(),
+                                );
+                                if (p == null || p < 0) return 'Geçersiz';
+                                return null;
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _sellPriceController,
+                              textInputAction: TextInputAction.next,
+                              style: ErpTheme.tabular(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary(context),
+                              ),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: _inputDec(
+                                'Satış Fiyatı (₺) *',
+                                icon: Icons.north_east_rounded,
+                              ),
+                              validator: (val) {
+                                if (val == null || val.trim().isEmpty) {
+                                  return 'Gerekli';
+                                }
+                                final p = double.tryParse(
+                                  val.replaceAll(',', '.').trim(),
+                                );
+                                if (p == null || p < 0) return 'Geçersiz';
+                                return null;
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _criticalStockController,
+                        textInputAction: TextInputAction.done,
+                        style: ErpTheme.tabular(
+                          fontSize: 13.5,
+                          color: AppColors.textPrimary(context),
+                        ),
+                        keyboardType: TextInputType.number,
+                        decoration: _inputDec(
+                          'Kritik Stok Uyarı Seviyesi',
+                          icon: Icons.warning_amber_outlined,
+                          hint: 'Örn: 5',
+                        ),
+                        validator: (val) {
+                          if (val == null || val.trim().isEmpty) {
+                            return 'Gerekli';
+                          }
+                          final n = int.tryParse(val.trim());
+                          if (n == null || n < 0) return 'Geçersiz';
+                          return null;
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                SizedBox(
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: _isLoading ? null : _submitForm,
+                    icon: _isLoading
+                        ? const SizedBox(
+                            height: 18,
+                            width: 18,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Icon(Icons.save_outlined, size: 18),
+                    label: const Text('Parça Kartını Kaydet'),
+                  ),
+                ),
+                const SizedBox(height: 24),
+              ],
             ),
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
-    ),
-  );
+    );
   }
 
-  // ── Section header ──────────────────────────────────────────────────────────
-  Widget _sectionHeader(String title, IconData icon) {
+  Widget _sectionHeader(BuildContext context, String title, IconData icon) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: AppColors.corporateNavy),
+        Icon(icon, size: 16, color: AppColors.energeticOrange),
         const SizedBox(width: 6),
         Text(
           title,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 13,
-            color: AppColors.corporateNavy,
-            letterSpacing: 0.4,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 11.5,
+            color: AppColors.textSecondary(context),
+            letterSpacing: 0.5,
           ),
         ),
-        const SizedBox(width: 8),
-        const Expanded(child: Divider()),
       ],
     );
   }
 
-  // ── AI assistant card ───────────────────────────────────────────────────────
-  Widget _buildAiAssistantCard() {
+  Widget _buildAiAssistantCard(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.corporateNavy.withValues(alpha: 0.04),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.corporateNavy.withValues(alpha: 0.18)),
+        color: AppColors.bg(context),
+        borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+        border: Border.all(color: AppColors.border(context)),
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(8),
+            width: 34,
+            height: 34,
             decoration: BoxDecoration(
-              color: AppColors.corporateNavy.withValues(alpha: 0.10),
-              shape: BoxShape.circle,
+              color: AppColors.energeticOrange.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(ErpTheme.buttonRadius),
             ),
-            child: const Icon(Icons.auto_awesome, color: AppColors.corporateNavy, size: 20),
+            child: const Icon(
+              Icons.manage_search_rounded,
+              color: AppColors.energeticOrange,
+              size: 18,
+            ),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Yapay Zeka (Gemini 3.5 Flash-Lite)',
+                  'Akıllı Parça & OEM Çözümleyici',
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.corporateNavy,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary(context),
                     fontSize: 13,
                   ),
                 ),
                 Text(
-                  'Marka, OEM ve Araçları otomatik bulur',
-                  style: TextStyle(color: AppColors.textDark, fontSize: 11),
+                  'Barkod veya isimden marka, OEM ve uyumlu araçları otomatik sorgular',
+                  style: TextStyle(
+                    color: AppColors.textSecondary(context),
+                    fontSize: 11.5,
+                  ),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
           ElevatedButton.icon(
             onPressed: _isAiLoading ? null : _fetchAiSmartBarcode,
             icon: _isAiLoading
                 ? const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
                   )
-                : const Icon(Icons.flash_on, size: 16),
-            label: Text(_isAiLoading ? '...' : 'AI Doldur'),
+                : const Icon(Icons.bolt_rounded, size: 16),
+            label: Text(_isAiLoading ? 'Sorgulanıyor' : 'Otomatik Doldur'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.energeticOrange,
               foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
           ),
         ],

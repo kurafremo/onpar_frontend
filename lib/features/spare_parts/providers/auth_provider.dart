@@ -6,17 +6,144 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:on_par/core/network/dio_client.dart';
 import 'package:on_par/core/services/notification_service.dart';
 import '../../../core/network/dio_error_handler.dart';
+import '../../../core/utils/snackbar_utils.dart';
 
 const _secureStorage = FlutterSecureStorage();
+
+/// Kurumsal ERP Rol Tanımları (RBAC)
+enum UserRole {
+  admin,
+  mechanic,
+  partsSales;
+
+  /// JWT veya API'den gelen rol dizgesini standart enum değerine dönüştürür
+  static UserRole fromString(String? rawRole) {
+    final normalized = (rawRole ?? '').trim().toLowerCase();
+    switch (normalized) {
+      case 'admin':
+      case 'patron':
+        return UserRole.admin;
+      case 'mechanic':
+      case 'usta':
+        return UserRole.mechanic;
+      case 'parts_sales':
+      case 'çalışan':
+      case 'calisan':
+      case 'depocu':
+      default:
+        return UserRole.partsSales;
+    }
+  }
+
+  String get canonicalName {
+    switch (this) {
+      case UserRole.admin:
+        return 'admin';
+      case UserRole.mechanic:
+        return 'mechanic';
+      case UserRole.partsSales:
+        return 'parts_sales';
+    }
+  }
+}
 
 class AppUser {
   final String username;
   final String role;
-  AppUser({required this.username, required this.role});
+  final UserRole userRole;
 
-  bool get isAdmin =>
-      role.toLowerCase() == 'patron' || role.toLowerCase() == 'admin';
+  AppUser({
+    required this.username,
+    required String role,
+  })  : userRole = UserRole.fromString(role),
+        role = UserRole.fromString(role).canonicalName;
+
+  bool get isAdmin => userRole == UserRole.admin;
+  bool get isMechanic => userRole == UserRole.mechanic;
+  bool get isPartsSales => userRole == UserRole.partsSales;
+
+  /// Modül Erişim Yetkileri (Route Guard Kontrolleri)
+  bool get canAccessOnPar => isAdmin || isPartsSales;
+  bool get canAccessToros => isAdmin || isMechanic;
+
+  String get roleDisplayTitle {
+    switch (userRole) {
+      case UserRole.admin:
+        return 'Yönetici (Admin)';
+      case UserRole.mechanic:
+        return 'Toros Servis Ustası (Mechanic)';
+      case UserRole.partsSales:
+        return 'Yedek Parça Satış (Parts Sales)';
+    }
+  }
+
+  String get roleBadgeLabel {
+    switch (userRole) {
+      case UserRole.admin:
+        return 'YÖNETİCİ (ADMIN)';
+      case UserRole.mechanic:
+        return 'TAMİRHANE (MECHANIC)';
+      case UserRole.partsSales:
+        return 'PARÇA SATIŞ (PARTS SALES)';
+    }
+  }
 }
+
+enum ActiveErpModule { executive, onPar, toros }
+
+/// Aktif Çalışma Alanı (Workspace) Yöneticisi
+/// Sadece 'admin' (patron) Patron Ekranı, OnPar ve Toros arasında geçiş yapabilir.
+/// Admin giriş yaptığında varsayılan açılış ekranı Patron Ekranı (executive) olur.
+/// 'parts_sales' her zaman OnPar'a, 'mechanic' her zaman Toros'a kilitlidir.
+class ActiveModuleNotifier extends Notifier<ActiveErpModule> {
+  @override
+  ActiveErpModule build() {
+    final user = ref.watch(authStateProvider);
+    if (user == null) {
+      return ActiveErpModule.onPar;
+    }
+    if (user.isAdmin) {
+      return ActiveErpModule.executive;
+    }
+    if (user.isMechanic) {
+      return ActiveErpModule.toros;
+    }
+    return ActiveErpModule.onPar;
+  }
+
+  void switchModule(ActiveErpModule module) {
+    final user = ref.read(authStateProvider);
+    if (user == null) return;
+
+    // RBAC Koruma Kalkanı: Admin olmayan kullanıcılar kendi modülü dışına çıkamaz
+    if (!user.isAdmin) {
+      state = user.isMechanic ? ActiveErpModule.toros : ActiveErpModule.onPar;
+      return;
+    }
+    state = module;
+  }
+
+  void toggle() {
+    final user = ref.read(authStateProvider);
+    if (user == null || !user.isAdmin) return;
+    switch (state) {
+      case ActiveErpModule.executive:
+        state = ActiveErpModule.onPar;
+        break;
+      case ActiveErpModule.onPar:
+        state = ActiveErpModule.toros;
+        break;
+      case ActiveErpModule.toros:
+        state = ActiveErpModule.executive;
+        break;
+    }
+  }
+}
+
+final activeModuleProvider =
+    NotifierProvider<ActiveModuleNotifier, ActiveErpModule>(
+  ActiveModuleNotifier.new,
+);
 
 Map<String, dynamic> _decodeJwt(String token) {
   final parts = token.split('.');
@@ -31,7 +158,7 @@ class AuthNotifier extends Notifier<AppUser?> {
   @override
   AppUser? build() {
     _checkSavedToken();
-    return null; 
+    return null;
   }
 
   /// Uygulama açılırken kaydedilmiş token'ları kontrol eder ve gerekirse sessizce yeniler
@@ -44,16 +171,14 @@ class AuthNotifier extends Notifier<AppUser?> {
         final decodedData = _decodeJwt(token);
         final exp = decodedData['exp'] as int;
         final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        
+
         if (now < exp) {
-          // [KURAL 1]: Uygulama ilk açıldığında kaydedilen token varsa, bunu Dio headers'ına eklemeden API isteklerini başlatma.
           dioClient.options.headers['Authorization'] = 'Bearer $token';
 
           state = AppUser(
-            username: decodedData['sub'] ?? '',
-            role: decodedData['role'] ?? 'çalışan',
+            username: decodedData['sub']?.toString() ?? '',
+            role: decodedData['role']?.toString() ?? 'parts_sales',
           );
-          // [KURAL 2]: Bildirim kaydını senkronize et ve güvenle bekle
           try {
             await NotificationService().registerDeviceToken(authToken: token);
           } catch (e) {
@@ -64,7 +189,6 @@ class AuthNotifier extends Notifier<AppUser?> {
       } catch (_) {}
     }
 
-    // Access token süresi bitmişse, Refresh Token ile oturumu otomatik ayağa kaldır
     if (refreshToken != null && refreshToken.isNotEmpty) {
       try {
         final response = await dioClient.post(
@@ -82,16 +206,21 @@ class AuthNotifier extends Notifier<AppUser?> {
             dioClient.options.headers['Authorization'] = 'Bearer $accToken';
           }
           if (newRefreshToken != null && newRefreshToken.toString().isNotEmpty) {
-            await _secureStorage.write(key: 'refresh_token', value: newRefreshToken.toString());
+            await _secureStorage.write(
+              key: 'refresh_token',
+              value: newRefreshToken.toString(),
+            );
           }
 
           final decoded = _decodeJwt(newAccessToken.toString());
           state = AppUser(
-            username: decoded['sub'] ?? '',
-            role: decoded['role'] ?? 'çalışan',
+            username: decoded['sub']?.toString() ?? '',
+            role: decoded['role']?.toString() ?? 'parts_sales',
           );
           try {
-            await NotificationService().registerDeviceToken(authToken: newAccessToken.toString());
+            await NotificationService().registerDeviceToken(
+              authToken: newAccessToken.toString(),
+            );
           } catch (e) {
             debugPrint('[AUTH] Refresh sonrası bildirim cihaz kaydı hatası (sessiz): $e');
           }
@@ -105,16 +234,14 @@ class AuthNotifier extends Notifier<AppUser?> {
     }
   }
 
-  /// [GÖREV 1]: OAuth2 Standart Form-Data ile Güvenli Giriş (/api/login)
+  /// OAuth2 Standart Form-Data ile Güvenli Giriş (/api/login)
   Future<void> login(String username, String password) async {
     try {
       final cleanUsername = username.trim();
-      final cleanPassword = password.trim();
 
-      // Backend SADECE application/x-www-form-urlencoded ve 'username', 'password' alanlarını kabul eder!
       final formData = {
         'username': cleanUsername,
-        'password': cleanPassword,
+        'password': password,
       };
 
       Response response;
@@ -128,7 +255,6 @@ class AuthNotifier extends Notifier<AppUser?> {
         );
       } on DioException catch (dioErr) {
         if (dioErr.response?.statusCode == 404) {
-          // Kök rota yedeği
           response = await dioClient.post(
             '/login',
             data: formData,
@@ -150,7 +276,6 @@ class AuthNotifier extends Notifier<AppUser?> {
 
       final tokenStr = token.toString();
 
-      // [KURAL 1]: Token değerini güvenli bir şekilde kaydet VE uygulamanın Dio instance'ının Headers'ına anında ekle
       await _secureStorage.write(key: 'jwt_token', value: tokenStr);
       dioClient.options.headers['Authorization'] = 'Bearer $tokenStr';
 
@@ -158,46 +283,44 @@ class AuthNotifier extends Notifier<AppUser?> {
         await _secureStorage.write(key: 'refresh_token', value: refreshToken.toString());
       }
 
-      // Backend'den rol bilgisini güvenle ayıkla
-      String userRole = 'çalışan';
+      String? extractedRole;
       if (response.data is Map) {
         final data = response.data as Map;
-        if (data['user_info'] != null && data['user_info']['role'] != null) {
-          userRole = data['user_info']['role'].toString();
+        if (data['user_info'] is Map && data['user_info']['role'] != null) {
+          extractedRole = data['user_info']['role'].toString();
         } else if (data['role'] != null) {
-          userRole = data['role'].toString();
+          extractedRole = data['role'].toString();
         }
       }
-      
-      if (userRole == 'çalışan') {
+
+      if (extractedRole == null || extractedRole.isEmpty) {
         try {
           final decodedData = _decodeJwt(tokenStr);
-          userRole = decodedData['role'] ?? 'çalışan';
+          extractedRole = decodedData['role']?.toString();
         } catch (_) {}
       }
 
       state = AppUser(
         username: cleanUsername,
-        role: userRole,
+        role: extractedRole ?? 'parts_sales',
       );
 
-      // [KURAL 2]: Bildirim Kaydı Sıralaması
-      // api/notifications/register-device isteği kesinlikle Login işlemi bittikten ve token Dio instance'ına eklendikten SONRA atılmalı (await NotificationService().registerDeviceToken(...)).
-      // Bu istek hata alsa bile (örneğin bildirim servisi kapalıysa) kullanıcının login akışını bozmamalı, sessizce loglanmalı.
       try {
         await NotificationService().registerDeviceToken(authToken: tokenStr);
       } catch (notifErr) {
         debugPrint('[AUTH] Cihaz bildirim kaydı hatası (login akışı bozulmadı): $notifErr');
       }
-
     } on DioException catch (e) {
       if (e.response?.statusCode == 401 || e.response?.statusCode == 400) {
-        final serverDetail = e.response?.data is Map && e.response?.data['detail'] != null
-            ? e.response?.data['detail']
-            : 'Hatalı Kullanıcı Adı veya Şifre!';
+        final serverDetail =
+            e.response?.data is Map && e.response?.data['detail'] != null
+                ? e.response?.data['detail']
+                : 'Hatalı Kullanıcı Adı veya Şifre!';
         throw Exception(serverDetail);
       } else if (e.response?.statusCode == 429) {
-        final detail = e.response?.data is Map ? e.response?.data['detail'] : 'Çok fazla deneme yapıldı. Lütfen bekleyin.';
+        final detail = e.response?.data is Map
+            ? e.response?.data['detail']
+            : 'Çok fazla deneme yapıldı. Lütfen bekleyin.';
         throw Exception(detail);
       } else {
         throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -205,17 +328,27 @@ class AuthNotifier extends Notifier<AppUser?> {
     }
   }
 
-  /// [GÖREV 1]: Kurumsal Kullanıcı Kaydı (/api/register)
-  Future<void> register(String username, String password, {String? masterKey}) async {
+  /// Kurumsal Kullanıcı Kaydı (/api/register)
+  /// Güvenlik (Faz 7): Yönetici yetkisi asla istemcide verilmez; master_key sunucuda doğrulanır.
+  Future<void> register(
+    String username,
+    String password, {
+    String? masterKey,
+    String selectedRole = 'parts_sales',
+  }) async {
     try {
       final cleanUsername = username.trim();
-      final cleanPassword = password.trim();
-      final assignedRole = (masterKey != null && masterKey.trim().isNotEmpty) ? 'patron' : 'çalışan';
+      final cleanMasterKey = masterKey?.trim();
+      final requestedRole = (cleanMasterKey != null && cleanMasterKey.isNotEmpty)
+          ? 'patron'
+          : UserRole.fromString(selectedRole).canonicalName;
 
-      final payload = {
+      final payload = <String, dynamic>{
         'username': cleanUsername,
-        'password': cleanPassword,
-        'role': assignedRole,
+        'password': password,
+        'role': requestedRole,
+        if (cleanMasterKey != null && cleanMasterKey.isNotEmpty)
+          'master_key': cleanMasterKey,
       };
 
       try {
@@ -235,11 +368,35 @@ class AuthNotifier extends Notifier<AppUser?> {
     }
   }
 
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final payload = {
+      'current_password': currentPassword,
+      'new_password': newPassword,
+    };
+    try {
+      try {
+        await dioClient.post('/api/auth/change-password', data: payload);
+      } on DioException catch (dioErr) {
+        if (dioErr.response?.statusCode == 404) {
+          await dioClient.post('/auth/change-password', data: payload);
+        } else {
+          rethrow;
+        }
+      }
+    } on DioException catch (e) {
+      throw Exception(DioErrorHandler.getErrorMessage(e));
+    }
+  }
+
   Future<void> logout() async {
     await _secureStorage.delete(key: 'jwt_token');
     await _secureStorage.delete(key: 'refresh_token');
     dioClient.options.headers.remove('Authorization');
     state = null;
+    rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
 }
 
@@ -250,7 +407,7 @@ final authStateProvider = NotifierProvider<AuthNotifier, AppUser?>(() {
 final userRoleProvider = Provider<AsyncValue<String>>((ref) {
   final user = ref.watch(authStateProvider);
   if (user == null) {
-    return const AsyncData('çalışan');
+    return const AsyncData('parts_sales');
   }
   return AsyncData(user.role);
 });

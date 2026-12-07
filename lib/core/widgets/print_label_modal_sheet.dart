@@ -3,65 +3,121 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:printing/printing.dart';
 
 import '../../features/spare_parts/models/spare_part_model.dart';
 import '../../features/spare_parts/providers/spare_part_provider.dart';
 import '../constants/app_colors.dart';
+import '../services/hardware_barcode_service.dart';
 import '../services/printer_service.dart';
+import '../theme/erp_theme.dart';
 import '../utils/snackbar_utils.dart';
+import 'erp_ui.dart';
 import 'thermal_label_40x58_widget.dart';
+import 'thermal_connection_mode_selector.dart';
 
-enum LabelFormat { largeBox1D, smallPart2D }
+enum LabelFormat { largeBox1D, smallPart2D, miniLabel1D, customSize }
 
 class PrintLabelBottomSheet extends ConsumerStatefulWidget {
   final SparePart part;
-  final String printerName;
-  final bool isNewRegistration; 
+  final bool isNewRegistration;
+
+  /// "Stoğa da ekle" anahtarının başlangıç değeri (null -> !isNewRegistration).
+  /// "Sadece Etiket Bas" ve "Düzenle -> Kaydet -> Etiket" akışlarında false verilir (çift stok artışı olmaz).
+  final bool? initialAddToStock;
+
+  /// Başlangıç kopya adedi (ör. mal kabulde eklenen adet kadar etiket).
+  final int? initialQuantity;
 
   const PrintLabelBottomSheet({
     super.key,
     required this.part,
-    this.printerName = 'PalmX DXP-400',
     this.isNewRegistration = false,
+    this.initialAddToStock,
+    this.initialQuantity,
   });
 
   static Future<void> show(
     BuildContext context, {
     required SparePart part,
     bool isNewRegistration = false,
-  }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => PrintLabelBottomSheet(
-        part: part,
-        isNewRegistration: isNewRegistration,
-      ),
-    );
+    bool? initialAddToStock,
+    int? initialQuantity,
+  }) async {
+    final safeCtx =
+        context.mounted ? context : (rootNavigatorKey.currentContext ?? context);
+    if (!safeCtx.mounted) return;
+    HardwareBarcodeService().isGlobalModalSuppressed = true;
+    try {
+      await showModalBottomSheet<void>(
+        context: safeCtx,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => PrintLabelBottomSheet(
+          part: part,
+          isNewRegistration: isNewRegistration,
+          initialAddToStock: initialAddToStock,
+          initialQuantity: initialQuantity,
+        ),
+      );
+    } finally {
+      HardwareBarcodeService().isGlobalModalSuppressed = false;
+    }
   }
 
   @override
-  ConsumerState<PrintLabelBottomSheet> createState() => _PrintLabelBottomSheetState();
+  ConsumerState<PrintLabelBottomSheet> createState() =>
+      _PrintLabelBottomSheetState();
 }
 
 class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
-  LabelFormat _selectedFormat = LabelFormat.smallPart2D;
+  late SparePart _workingPart;
+  late LabelFormat _selectedFormat;
   late TextEditingController _quantityController;
+  late TextEditingController _customWidthController;
+  late TextEditingController _customHeightController;
   int _quantity = 1;
   bool _isPrinting = false;
+  bool _isGeneratingBarcode = false;
   late bool _addToStock;
 
   @override
   void initState() {
     super.initState();
-    _quantityController = TextEditingController(text: '1');
-    _addToStock = !widget.isNewRegistration;
+    _workingPart = widget.part;
+    final prefs = ref.read(dualPrinterSettingsProvider);
+    _selectedFormat = _formatFromSettings(prefs);
+    final startQty = (widget.initialQuantity ?? 1).clamp(1, 999);
+    _quantity = startQty;
+    _quantityController = TextEditingController(text: startQty.toString());
+    _customWidthController = TextEditingController(
+      text: prefs.customWidthMm.toStringAsFixed(0),
+    );
+    _customHeightController = TextEditingController(
+      text: prefs.customHeightMm.toStringAsFixed(0),
+    );
+    // Yeni parça kaydı sonrasında kapalı; Mal Kabul / Stok Tükendi akışında açık başlar.
+    _addToStock = widget.initialAddToStock ?? !widget.isNewRegistration;
+  }
+
+  LabelFormat _formatFromSettings(DualPrinterSettings prefs) {
+    switch (prefs.labelSize) {
+      case ThermalLabelSize.s100x70:
+        return LabelFormat.largeBox1D;
+      case ThermalLabelSize.s40x20:
+        return LabelFormat.miniLabel1D;
+      case ThermalLabelSize.custom:
+        return LabelFormat.customSize;
+      default:
+        return LabelFormat.smallPart2D;
+    }
   }
 
   @override
   void dispose() {
     _quantityController.dispose();
+    _customWidthController.dispose();
+    _customHeightController.dispose();
     super.dispose();
   }
 
@@ -75,147 +131,225 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
     HapticFeedback.selectionClick();
   }
 
-  Future<void> _handlePdfPrint() async {
-    setState(() => _isPrinting = true);
-    HapticFeedback.mediumImpact();
-
-    final targetPart = widget.part;
-    final vehicleModelText = targetPart.compatibleVehicles.isNotEmpty 
-        ? targetPart.compatibleVehicles.join(', ') 
-        : 'Genel';
-    final barcodeToPrint = targetPart.barcode ?? targetPart.oemCode ?? (targetPart.id != null ? 'ONPAR-${targetPart.id}' : 'ONPAR-0');
-
-    try {
-      await PrinterService.printPdf40x58Label(
-        partName: targetPart.name,
-        oemCode: targetPart.oemCode ?? '-',
-        compatibleVehicles: vehicleModelText,
-        qrData: barcodeToPrint,
-        quantity: _quantity,
-      );
-    } catch (e) {
-      debugPrint('PDF Yazdırma Hatası: $e');
-      if (mounted) {
-        AppSnackBar.showError(context, 'PDF yazdırma hatası: $e');
-      }
-    } finally {
-      if (mounted) setState(() => _isPrinting = false);
+  ThermalLabelSpec _resolveActiveSpec(DualPrinterSettings prefs) {
+    switch (_selectedFormat) {
+      case LabelFormat.largeBox1D:
+        return const ThermalLabelSpec(
+          widthMm: 100,
+          heightMm: 70,
+          symbology: LabelSymbology.linear1D,
+        );
+      case LabelFormat.smallPart2D:
+        return const ThermalLabelSpec(
+          widthMm: 60,
+          heightMm: 40,
+          symbology: LabelSymbology.qr2D,
+        );
+      case LabelFormat.miniLabel1D:
+        return const ThermalLabelSpec(
+          widthMm: 40,
+          heightMm: 20,
+          symbology: LabelSymbology.linear1D,
+        );
+      case LabelFormat.customSize:
+        final w = double.tryParse(
+              _customWidthController.text.replaceAll(',', '.').trim(),
+            ) ??
+            prefs.customWidthMm;
+        final h = double.tryParse(
+              _customHeightController.text.replaceAll(',', '.').trim(),
+            ) ??
+            prefs.customHeightMm;
+        return ThermalLabelSpec(
+          widthMm: w,
+          heightMm: h,
+          symbology: prefs.labelSymbology,
+        ).clamped();
     }
   }
 
-  Future<void> _handlePrint() async {
-    setState(() => _isPrinting = true);
-    HapticFeedback.mediumImpact();
+  void _applyCustomSize() {
+    final w = double.tryParse(
+          _customWidthController.text.replaceAll(',', '.').trim(),
+        ) ??
+        60;
+    final h = double.tryParse(
+          _customHeightController.text.replaceAll(',', '.').trim(),
+        ) ??
+        40;
+    ref
+        .read(dualPrinterSettingsProvider.notifier)
+        .setCustomDimensions(widthMm: w, heightMm: h);
+    setState(() {});
+  }
 
-    SparePart targetPart = widget.part;
-    if (targetPart.id == null) {
-      final currentParts = ref.read(sparePartsProvider).value ?? [];
-      try {
-        final match = currentParts.where((p) => p.id != null).firstWhere(
-          (p) =>
-              (targetPart.barcode != null && targetPart.barcode!.isNotEmpty && p.barcode == targetPart.barcode) ||
-              (targetPart.oemCode != null && targetPart.oemCode!.isNotEmpty && p.oemCode == targetPart.oemCode) ||
-              p.name == targetPart.name,
-          orElse: () => currentParts.isNotEmpty && currentParts.first.id != null ? currentParts.first : targetPart,
-        );
-        if (match.id != null) {
-          targetPart = match;
-        }
-      } catch (_) {}
+  Future<SparePart> _resolveServerPart(SparePart initial) async {
+    if (initial.id != null) return initial;
+
+    final currentParts = ref.read(sparePartsProvider).value ?? const [];
+    for (final p in currentParts) {
+      if (p.id == null) continue;
+      if ((initial.barcode != null &&
+              initial.barcode!.isNotEmpty &&
+              p.barcode == initial.barcode) ||
+          (initial.oemCode != null &&
+              initial.oemCode!.isNotEmpty &&
+              p.oemCode == initial.oemCode) ||
+          p.name == initial.name) {
+        return p;
+      }
     }
 
-    final barcodeToPrint = targetPart.barcode ?? targetPart.oemCode ?? (targetPart.id != null ? 'ONPAR-${targetPart.id}' : 'ONPAR-0');
-    bool printSuccess = false;
-
-    // GERÇEK YAZICI MOTORU BAĞLANTISI VE KURUMSAL VERİLERİN GÖNDERİMİ
     try {
-      final vehicleModelText = targetPart.compatibleVehicles.isNotEmpty 
-          ? targetPart.compatibleVehicles.join(', ') 
-          : 'Genel';
+      final query = initial.barcode ?? initial.oemCode ?? initial.name;
+      final fetched = await ref
+          .read(sparePartRepositoryProvider)
+          .getSpareParts(query: query, limit: 5);
+      for (final p in fetched) {
+        if (p.id == null) continue;
+        if ((initial.barcode != null && p.barcode == initial.barcode) ||
+            (initial.oemCode != null && p.oemCode == initial.oemCode) ||
+            p.name == initial.name) {
+          return p;
+        }
+      }
+      if (fetched.isNotEmpty) return fetched.first;
+    } catch (_) {}
 
-      if (_selectedFormat == LabelFormat.largeBox1D) {
-        printSuccess = await PrinterService.printLargeLabel(
-          partName: targetPart.name,
-          oemCode: targetPart.oemCode ?? '-',
-          barcodeData: barcodeToPrint,
-          quantity: _quantity,
-          brand: targetPart.brand ?? 'Belirtilmemis',
-          model: vehicleModelText, 
-          location: targetPart.location,
-        );
-      } else {
-        printSuccess = await PrinterService.printSmallLabel(
-          partName: targetPart.name,
-          oemCode: targetPart.oemCode ?? '-',
-          qrData: barcodeToPrint,
-          quantity: _quantity,
-          brand: targetPart.brand ?? 'Belirtilmemis',
-          model: vehicleModelText, 
-          location: targetPart.location,
+    return initial;
+  }
+
+  Future<void> _handleGenerateAutoBarcode() async {
+    if (_isGeneratingBarcode) return;
+    setState(() => _isGeneratingBarcode = true);
+    try {
+      final resolved = await _resolveServerPart(_workingPart);
+      final generated = PrinterService.generateOnParBarcode(
+        partId: resolved.id,
+      );
+      final updated = resolved.copyWith(barcode: generated);
+      if (resolved.id != null) {
+        await ref.read(sparePartsProvider.notifier).updatePart(updated);
+        ref.invalidate(sparePartsProvider);
+      }
+      if (mounted) {
+        setState(() => _workingPart = updated);
+        AppSnackBar.showSuccess(
+          context,
+          'Otomatik barkod üretildi ve kaydedildi: $generated',
         );
       }
     } catch (e) {
-      debugPrint('Yazıcı Bağlantı Hatası: $e');
+      if (mounted) {
+        AppSnackBar.showError(context, 'Barkod üretilemedi: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isGeneratingBarcode = false);
+    }
+  }
+
+  Future<bool> _applyStockAdditionIfNeeded(SparePart targetPart) async {
+    if (!_addToStock) return false;
+    try {
+      final resolved = await _resolveServerPart(targetPart);
+      if (resolved.id == null) return false;
+
+      final updatedPart = resolved.copyWith(
+        stockQuantity: resolved.stockQuantity + _quantity,
+      );
+      await ref.read(sparePartsProvider.notifier).updatePart(updatedPart);
+      ref.invalidate(sparePartsProvider);
+      ref.invalidate(brandSummaryProvider);
+      ref.invalidate(brandPartsProvider);
+      return true;
+    } catch (e) {
+      debugPrint('[PrintLabelBottomSheet] Stok güncelleme hatası: $e');
+      return false;
+    }
+  }
+
+  String _resolveBarcodeString(SparePart p) {
+    if (p.barcode != null && p.barcode!.trim().isNotEmpty) {
+      return p.barcode!.trim();
+    }
+    if (p.oemCode != null && p.oemCode!.trim().isNotEmpty) {
+      return p.oemCode!.trim();
+    }
+    if (p.id != null && p.id!.trim().isNotEmpty) {
+      return 'ONPAR-${p.id!.trim().padLeft(6, '0')}';
+    }
+    return 'ONPAR-000001';
+  }
+
+  /// Çift Motorlu Garantili Baskı:
+  /// Motor A (Win32 RAW TSPL -> Paylaşım -> TCP/IP) -> Başarısız olursa otomatik Motor B (203 DPI PDF/GDI)
+  Future<void> _handleGuaranteedDualEnginePrint() async {
+    if (_isPrinting) return;
+    if (_selectedFormat == LabelFormat.customSize) {
+      _applyCustomSize();
+    }
+    setState(() => _isPrinting = true);
+    HapticFeedback.mediumImpact();
+
+    final printerPrefs = ref.read(dualPrinterSettingsProvider);
+    final activeSpec = _resolveActiveSpec(printerPrefs);
+    final targetPart = await _resolveServerPart(_workingPart);
+    final barcodeToPrint = _resolveBarcodeString(targetPart);
+    final vehicleText = targetPart.compatibleVehicles.isNotEmpty
+        ? targetPart.compatibleVehicles.join(', ')
+        : 'Genel';
+
+    bool printSuccess = false;
+    try {
+      printSuccess = await PrinterService.printThermalLabelDirect(
+        settings: printerPrefs,
+        spec: activeSpec,
+        partName: targetPart.name,
+        oemCode: targetPart.oemCode ?? '-',
+        barcodeData: barcodeToPrint,
+        brand: targetPart.brand ?? 'Belirtilmemis',
+        compatibleVehicles: vehicleText,
+        location: targetPart.location,
+        sellPrice: targetPart.sellPrice,
+        showPrice: printerPrefs.showPriceOnLabel,
+        quantity: _quantity,
+        allowPdfGdiFallback: true,
+      );
+    } catch (e) {
+      debugPrint('[PrintLabelBottomSheet] Yazdırma istisnası: $e');
       printSuccess = false;
     }
 
-    bool stockUpdated = false;
-    if (_addToStock) {
-      try {
-        if (targetPart.id == null) {
-          final query = targetPart.barcode ?? targetPart.oemCode ?? targetPart.name;
-          final fetched = await ref.read(sparePartRepositoryProvider).getSpareParts(query: query, limit: 5);
-          if (fetched.isNotEmpty) {
-            targetPart = fetched.firstWhere(
-              (p) =>
-                  (targetPart.barcode != null && p.barcode == targetPart.barcode) ||
-                  (targetPart.oemCode != null && p.oemCode == targetPart.oemCode) ||
-                  p.name == targetPart.name,
-              orElse: () => fetched.first,
-            );
-          }
-        }
-
-        if (targetPart.id != null) {
-          final updatedPart = targetPart.copyWith(
-            stockQuantity: targetPart.stockQuantity + _quantity,
-          );
-          await ref.read(sparePartsProvider.notifier).updatePart(updatedPart);
-          ref.invalidate(sparePartsProvider);
-          ref.invalidate(brandSummaryProvider);
-          ref.invalidate(brandPartsProvider);
-          stockUpdated = true;
-        }
-      } catch (e) {
-        debugPrint('Stok güncelleme hatası: $e');
-      }
-    }
+    final stockUpdated = await _applyStockAdditionIfNeeded(targetPart);
 
     if (!mounted) return;
     setState(() => _isPrinting = false);
 
+    final report = PrinterService.lastPrintReport;
     if (printSuccess) {
-      if (mounted) {
-        AppSnackBar.showSuccess(
-          context,
-          '$_quantity Adet Etiket Basıldı${_addToStock ? ' ve Stoğa Eklendi!' : '.'}',
-        );
-        Navigator.pop(context);
-      }
+      Navigator.pop(context);
+      final via = report != null
+          ? ' (${report.transportUsed} → ${report.target})'
+          : '';
+      AppSnackBar.showSuccess(
+        null,
+        '$_quantity Adet (${activeSpec.sizeLabel}) Etiket Basıldı$via${stockUpdated ? ' ve Stoğa Eklendi!' : '.'}',
+      );
     } else {
-      if (mounted) {
-        if (_addToStock && stockUpdated) {
-          AppSnackBar.showWarning(
-            context,
-            'Yazıcı bağlantı hatası! ($_quantity adet ürün STOĞA EKLENDİ)',
-          );
-        } else {
-          AppSnackBar.showError(
-            context,
-            'Yazıcı bağlantı hatası!${_addToStock ? ' (Ancak ürünler STOĞA EKLENDİ)' : ''}',
-          );
-        }
+      final detail = report != null && report.attemptLogs.isNotEmpty
+          ? '\nDetay: ${report.attemptLogs.last}'
+          : '';
+      if (_addToStock && stockUpdated) {
         Navigator.pop(context);
+        AppSnackBar.showWarning(
+          null,
+          'Yazıcı bağlantı hatası! ($_quantity adet ürün STOĞA EKLENDİ)$detail',
+        );
+      } else {
+        AppSnackBar.showError(
+          context,
+          'Yazıcı bağlantı hatası!$detail',
+        );
       }
     }
   }
@@ -223,101 +357,231 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final printerPrefs = ref.watch(dualPrinterSettingsProvider);
+    final printersAsync = ref.watch(availableSystemPrintersProvider);
+    final activeSpec = _resolveActiveSpec(printerPrefs);
+    final hasNoBarcode =
+        _workingPart.barcode == null || _workingPart.barcode!.trim().isEmpty;
 
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 24, offset: Offset(0, -6))],
-      ),
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildTopHandle(),
-              _buildHeader(context),
-              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildProductSummaryCard(),
-                    const SizedBox(height: 18),
-                    _buildSectionTitle(title: 'ETİKET FORMATI SEÇİN', badge: 'Termal Transfer (203 DPI)'),
-                    const SizedBox(height: 10),
-                    _buildLabelFormatSelector(),
-                    if (_selectedFormat == LabelFormat.smallPart2D) ...[
-                      _buildLivePreview(),
-                    ],
-                    const SizedBox(height: 20),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Basılan Adet Kadar Stoğa Ekle', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                      subtitle: Text(
-                        widget.isNewRegistration ? 'Ürün yeni kaydedildiği için bu seçenek kapalı.' : 'Gelen malları içeri alırken kullanın.',
-                        style: TextStyle(fontSize: 11, color: widget.isNewRegistration ? Colors.orange : Colors.grey)
+    return Center(
+      heightFactor: 1.0,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 660),
+        decoration: BoxDecoration(
+          color: AppColors.surface(context),
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(ErpTheme.modalRadius),
+          ),
+          border: Border.all(color: AppColors.border(context), width: 1),
+        ),
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTopHandle(context),
+                _buildHeader(context, printerPrefs, printersAsync),
+                Divider(height: 1, thickness: 1, color: AppColors.border(context)),
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildThermalPrinterSelector(
+                        context,
+                        printerPrefs,
+                        printersAsync,
                       ),
-                      value: _addToStock,
-                      activeThumbColor: const Color(0xFF10B981),
-                      onChanged: (val) => setState(() => _addToStock = val),
-                    ),
-                    const Divider(),
-                    _buildSectionTitle(title: 'BASKI ADEDİ', badge: 'Mevcut Stok: ${widget.part.stockQuantity} Adet'),
-                    const SizedBox(height: 10),
-                    _buildQuantityInput(),
-                    const SizedBox(height: 24),
-                    _buildActionButtons(),
-                  ],
+                      const SizedBox(height: 8),
+                      const SizedBox(
+                        width: double.infinity,
+                        child: ThermalConnectionModeSelector(compact: true),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildProductSummaryCard(context, hasNoBarcode),
+                      const SizedBox(height: 14),
+                      _buildSectionTitle(
+                        context,
+                        title: 'ETİKET BOYUTU & FORMATI',
+                        badge: 'Motor A (TSPL) + Motor B (203 DPI PDF/GDI)',
+                      ),
+                      const SizedBox(height: 8),
+                      _buildLabelFormatSelector(context),
+                      if (_selectedFormat == LabelFormat.customSize) ...[
+                        const SizedBox(height: 8),
+                        _buildCustomSizeRow(context, printerPrefs),
+                      ],
+                      const SizedBox(height: 12),
+                      _buildLivePreview(
+                        context,
+                        activeSpec,
+                        printerPrefs.showPriceOnLabel,
+                      ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Etikette Satış Fiyatını Göster (₺)',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Raf / perakende kutu etiketinde KDV dahil satış fiyatını basar',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textTertiary(context),
+                          ),
+                        ),
+                        value: printerPrefs.showPriceOnLabel,
+                        activeThumbColor: AppColors.energeticOrange,
+                        onChanged: (val) => ref
+                            .read(dualPrinterSettingsProvider.notifier)
+                            .setShowPriceOnLabel(val),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Basılan Adet Kadar Stoğa Ekle',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        subtitle: Text(
+                          widget.isNewRegistration
+                              ? 'Ürün yeni kaydedildiği için bu seçenek kapalı.'
+                              : 'Gelen malları içeri alırken kullanın.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: widget.isNewRegistration
+                                ? AppColors.warningAmber
+                                : AppColors.textTertiary(context),
+                          ),
+                        ),
+                        value: _addToStock,
+                        activeThumbColor: AppColors.successGreen,
+                        onChanged: (val) => setState(() => _addToStock = val),
+                      ),
+                      Divider(color: AppColors.border(context)),
+                      const SizedBox(height: 6),
+                      _buildSectionTitle(
+                        context,
+                        title: 'BASKI ADEDİ',
+                        badge:
+                            'Mevcut Stok: ${_workingPart.stockQuantity} Adet',
+                      ),
+                      const SizedBox(height: 8),
+                      _buildQuantityInput(context),
+                      const SizedBox(height: 16),
+                      _buildActionButtons(context, printerPrefs),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildTopHandle() {
+  Widget _buildTopHandle(BuildContext context) {
     return Center(
       child: Container(
-        margin: const EdgeInsets.only(top: 12, bottom: 8),
-        width: 44, height: 4.5,
-        decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(3)),
+        margin: const EdgeInsets.only(top: 10, bottom: 6),
+        width: 40,
+        height: 4,
+        decoration: BoxDecoration(
+          color: AppColors.borderStrong(context),
+          borderRadius: BorderRadius.circular(2),
+        ),
       ),
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(
+    BuildContext context,
+    DualPrinterSettings prefs,
+    AsyncValue<List<Printer>> printersAsync,
+  ) {
+    final printers = printersAsync.value ?? const <Printer>[];
+    final detected = PrinterService.matchSavedPrinter(
+          printers,
+          url: prefs.thermalPrinterUrl,
+          name: prefs.thermalPrinterName,
+        ) ??
+        PrinterService.detectThermalPrinter(printers);
+    final displayPrinterName =
+        detected?.name ?? prefs.thermalPrinterName ?? 'PalmX DXP-400 / 4BARCODE 4B-2074C';
+    final isOnline = detected != null ? detected.isAvailable : true;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: Row(
         children: [
           Container(
-            width: 42, height: 42,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
               color: AppColors.corporateNavy,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: const [BoxShadow(color: Color(0x221E293B), blurRadius: 8, offset: Offset(0, 3))],
+              borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
             ),
-            child: const Icon(Icons.print_outlined, color: AppColors.energeticOrange, size: 22),
+            child: const Icon(
+              Icons.print_rounded,
+              color: AppColors.energeticOrange,
+              size: 20,
+            ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Etiket Yazdır', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: AppColors.corporateNavy, letterSpacing: -0.3)),
+                Text(
+                  'Termal Etiket Yazdır',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary(context),
+                    letterSpacing: -0.2,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Row(
                   children: [
-                    Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle)),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: isOnline
+                            ? AppColors.successGreen
+                            : AppColors.warningAmber,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
                     const SizedBox(width: 6),
-                    Text('${widget.printerName} Çevrimiçi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.blueGrey[600])),
+                    Expanded(
+                      child: Text(
+                        '$displayPrinterName ${isOnline ? "Çevrimiçi" : "Beklemede"} • Çift Motor (TSPL + GDI)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary(context),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -325,132 +589,424 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
           ),
           IconButton(
             onPressed: () => Navigator.pop(context),
-            style: IconButton.styleFrom(backgroundColor: const Color(0xFFF1F5F9), shape: const CircleBorder(), padding: const EdgeInsets.all(8)),
-            icon: const Icon(Icons.close, color: Color(0xFF64748B), size: 18),
+            tooltip: 'Kapat',
+            icon: Icon(
+              Icons.close_rounded,
+              color: AppColors.textSecondary(context),
+              size: 20,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildProductSummaryCard() {
-    final oem = widget.part.oemCode?.isNotEmpty == true ? widget.part.oemCode! : 'N/A';
+  Widget _buildThermalPrinterSelector(
+    BuildContext context,
+    DualPrinterSettings prefs,
+    AsyncValue<List<Printer>> printersAsync,
+  ) {
     return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.bg(context),
+        borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+        border: Border.all(color: AppColors.border(context)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.usb_rounded,
+            size: 17,
+            color: AppColors.energeticOrange,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: printersAsync.when(
+              data: (printers) {
+                if (printers.isEmpty) {
+                  return Text(
+                    'Hedef Yazıcı: ${prefs.thermalPrinterName ?? "PalmX"} (\\\\127.0.0.1\\${prefs.thermalShareName})',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary(context),
+                    ),
+                  );
+                }
+
+                final matched = PrinterService.matchSavedPrinter(
+                  printers,
+                  url: prefs.thermalPrinterUrl,
+                  name: prefs.thermalPrinterName,
+                );
+
+                return DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    isDense: true,
+                    value: matched?.url,
+                    hint: Text(
+                      'Termal Yazıcı Seçin (4BARCODE / PalmX DXP-400)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary(context),
+                      ),
+                    ),
+                    items: printers.map((p) {
+                      final isThermal =
+                          PrinterService.isThermalPrinterName(p.name);
+                      return DropdownMenuItem<String>(
+                        value: p.url,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                p.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isThermal
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            if (isThermal)
+                              Container(
+                                margin: const EdgeInsets.only(left: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.energeticOrange
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'TERMAL',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.energeticOrange,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (selectedUrl) {
+                      if (selectedUrl == null) return;
+                      final chosen = printers
+                          .where((p) => p.url == selectedUrl)
+                          .firstOrNull;
+                      if (chosen != null) {
+                        ref
+                            .read(dualPrinterSettingsProvider.notifier)
+                            .setThermalPrinter(chosen);
+                      }
+                    },
+                  ),
+                );
+              },
+              loading: () => const LinearProgressIndicator(minHeight: 2),
+              error: (_, _) => Text(
+                'TSPL Hedef: \\\\127.0.0.1\\${prefs.thermalShareName}',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Yazıcı Listesini Yenile',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.refresh_rounded, size: 17),
+            onPressed: () => ref.invalidate(availableSystemPrintersProvider),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProductSummaryCard(BuildContext context, bool hasNoBarcode) {
+    final oem = _workingPart.oemCode?.isNotEmpty == true
+        ? _workingPart.oemCode!
+        : 'N/A';
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.bg(context),
+        borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+        border: Border.all(color: AppColors.border(context)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.part.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.corporateNavy, height: 1.25)),
-          const SizedBox(height: 8),
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: const Color(0xFFCBD5E1))),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('OEM: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
-                    Text(oem, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, fontFamily: 'monospace', color: AppColors.corporateNavy)),
-                  ],
+              Expanded(
+                child: Text(
+                  _workingPart.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary(context),
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
+              ErpCodePill(text: 'OEM: $oem'),
             ],
+          ),
+          if (hasNoBarcode) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Bu parçada kayıtlı barkod yok.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.warningAmber,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed:
+                      _isGeneratingBarcode ? null : _handleGenerateAutoBarcode,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    side: BorderSide(
+                      color: AppColors.energeticOrange.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  icon: _isGeneratingBarcode
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 15,
+                          color: AppColors.energeticOrange,
+                        ),
+                  label: const Text(
+                    'Otomatik Barkod Üret (ONPAR)',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle(
+    BuildContext context, {
+    required String title,
+    required String badge,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+              color: AppColors.textTertiary(context),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          badge,
+          style: ErpTheme.tabular(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textSecondary(context),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLabelFormatSelector(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _buildFormatCard(
+                context,
+                format: LabelFormat.largeBox1D,
+                title: 'Koli Etiketi',
+                dimensions: '100 × 70 mm',
+                barcodeType: '1D Code128',
+                subtitle: 'Koli & Dış Sevkiyat',
+                isSelected: _selectedFormat == LabelFormat.largeBox1D,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _buildFormatCard(
+                context,
+                format: LabelFormat.smallPart2D,
+                title: 'Raf / Poşet',
+                dimensions: '60 × 40 mm',
+                barcodeType: '2D QR',
+                subtitle: 'Tekli Kutu & Poşet',
+                isSelected: _selectedFormat == LabelFormat.smallPart2D,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _buildFormatCard(
+                context,
+                format: LabelFormat.miniLabel1D,
+                title: 'Mini Barkod',
+                dimensions: '40 × 20 mm',
+                barcodeType: '1D Mini',
+                subtitle: 'Küçük Civata / Sensör',
+                isSelected: _selectedFormat == LabelFormat.miniLabel1D,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _buildFormatCard(
+                context,
+                format: LabelFormat.customSize,
+                title: 'Özel Ölçü',
+                dimensions: '20–118 mm',
+                barcodeType: 'Serbest',
+                subtitle: 'Özel rulo genişliği',
+                isSelected: _selectedFormat == LabelFormat.customSize,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCustomSizeRow(
+    BuildContext context,
+    DualPrinterSettings prefs,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.bg(context),
+        borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+        border: Border.all(color: AppColors.border(context)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _customWidthController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: 'Genişlik (mm)',
+                suffixText: 'mm',
+              ),
+              onSubmitted: (_) => _applyCustomSize(),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6),
+            child: Text('×', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+          Expanded(
+            child: TextField(
+              controller: _customHeightController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: 'Yükseklik (mm)',
+                suffixText: 'mm',
+              ),
+              onSubmitted: (_) => _applyCustomSize(),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SegmentedButton<LabelSymbology>(
+            segments: const [
+              ButtonSegment(value: LabelSymbology.linear1D, label: Text('1D')),
+              ButtonSegment(value: LabelSymbology.qr2D, label: Text('QR')),
+            ],
+            selected: {prefs.labelSymbology},
+            onSelectionChanged: (s) {
+              ref
+                  .read(dualPrinterSettingsProvider.notifier)
+                  .setLabelSymbology(s.first);
+            },
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSectionTitle({required String title, required String badge}) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: Color(0xFF64748B))),
-        Text(badge, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.blueGrey[400])),
-      ],
-    );
-  }
-
-  Widget _buildLabelFormatSelector() {
-    return Row(
-      children: [
-        Expanded(
-          child: _buildFormatCard(
-            format: LabelFormat.largeBox1D, 
-            title: 'Büyük Etiket', 
-            dimensions: '100 × 70 mm', 
-            barcodeType: '1D Barcode', 
-            subtitle: 'Koli & Dış Sevkiyat',
-            isSelected: _selectedFormat == LabelFormat.largeBox1D, 
-            wireframe: _build1DWireframe(),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildFormatCard(
-            format: LabelFormat.smallPart2D, 
-            title: '40 × 58 mm Etiket', 
-            dimensions: '40 × 58 mm', 
-            barcodeType: '2D QR Code', 
-            subtitle: 'Tekli Poşet & Kutu (B2B)',
-            isSelected: _selectedFormat == LabelFormat.smallPart2D, 
-            wireframe: _build2DWireframe(),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLivePreview() {
-    final vehicleModelText = widget.part.compatibleVehicles.isNotEmpty
-        ? widget.part.compatibleVehicles.join(', ')
-        : 'Genel';
-    final barcodeToPrint = widget.part.barcode ?? widget.part.oemCode ?? (widget.part.id != null ? 'ONPAR-${widget.part.id}' : 'ONPAR-0');
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 16),
-        _buildSectionTitle(
-          title: 'CANLI BARKOD ETİKETİ ÖNİZLEMESİ',
-          badge: 'Strict 40×58 mm B2B',
-        ),
-        const SizedBox(height: 8),
-        ThermalLabel40x58Widget(
-          partName: widget.part.name,
-          oemCode: widget.part.oemCode ?? '-',
-          compatibleVehicles: vehicleModelText,
-          qrData: barcodeToPrint,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFormatCard({
-    required LabelFormat format, 
-    required String title, 
-    required String dimensions, 
-    required String barcodeType, 
-    required String subtitle, 
-    required bool isSelected, 
-    required Widget wireframe,
+  Widget _buildFormatCard(
+    BuildContext context, {
+    required LabelFormat format,
+    required String title,
+    required String dimensions,
+    required String barcodeType,
+    required String subtitle,
+    required bool isSelected,
   }) {
     return InkWell(
       onTap: () {
         setState(() => _selectedFormat = format);
+        final notifier = ref.read(dualPrinterSettingsProvider.notifier);
+        if (format == LabelFormat.largeBox1D) {
+          notifier.setDefaultTemplate(ThermalLabelTemplate.box100x70Code128);
+        } else if (format == LabelFormat.smallPart2D) {
+          notifier.setDefaultTemplate(ThermalLabelTemplate.roll58x40Qr);
+        } else if (format == LabelFormat.miniLabel1D) {
+          notifier.setLabelSize(ThermalLabelSize.s40x20);
+          notifier.setLabelSymbology(LabelSymbology.linear1D);
+        } else {
+          notifier.setLabelSize(ThermalLabelSize.custom);
+        }
         HapticFeedback.selectionClick();
       },
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(12),
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: isSelected ? AppColors.energeticOrange : const Color(0xFFE2E8F0), width: isSelected ? 2.0 : 1.2),
-          boxShadow: isSelected ? const [BoxShadow(color: Color(0x22FF6B00), blurRadius: 10, offset: Offset(0, 4))] : const [BoxShadow(color: Color(0x08000000), blurRadius: 4, offset: Offset(0, 2))],
+          color: isSelected
+              ? AppColors.energeticOrange.withValues(alpha: 0.08)
+              : AppColors.surface(context),
+          borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
+          border: Border.all(
+            color: isSelected
+                ? AppColors.energeticOrange
+                : AppColors.border(context),
+            width: isSelected ? 1.8 : 1.0,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -458,248 +1014,268 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Expanded(child: Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: isSelected ? AppColors.corporateNavy : const Color(0xFF475569)))),
-                Container(
-                  width: 18, height: 18,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle, color: isSelected ? AppColors.energeticOrange : Colors.transparent,
-                    border: Border.all(color: isSelected ? AppColors.energeticOrange : const Color(0xFFCBD5E1), width: 2),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary(context),
+                    ),
                   ),
-                  child: isSelected ? const Icon(Icons.check, size: 12, color: Colors.white) : null,
+                ),
+                Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isSelected
+                        ? AppColors.energeticOrange
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: isSelected
+                          ? AppColors.energeticOrange
+                          : AppColors.borderStrong(context),
+                      width: 1.6,
+                    ),
+                  ),
+                  child: isSelected
+                      ? const Icon(Icons.check, size: 11, color: Colors.white)
+                      : null,
                 ),
               ],
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Row(
               children: [
-                Text(dimensions, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.blueGrey[600])),
-                const SizedBox(width: 4),
+                Text(
+                  dimensions,
+                  style: ErpTheme.tabular(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary(context),
+                  ),
+                ),
+                const SizedBox(width: 5),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                  decoration: BoxDecoration(color: isSelected ? const Color(0xFFFFEEDB) : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(4)),
-                  child: Text(barcodeType, style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: isSelected ? AppColors.energeticOrange : const Color(0xFF64748B))),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? AppColors.energeticOrange.withValues(alpha: 0.16)
+                        : AppColors.bg(context),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    barcodeType,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: isSelected
+                          ? AppColors.energeticOrange
+                          : AppColors.textTertiary(context),
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            wireframe,
-            const SizedBox(height: 8),
-            Text(subtitle, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Colors.blueGrey[400])),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textTertiary(context),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _build1DWireframe() {
-    return Container(
-      height: 76, width: double.infinity, padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [Container(width: 28, height: 4, color: AppColors.corporateNavy), Container(width: 14, height: 3, color: const Color(0xFF94A3B8))],
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [Container(width: 50, height: 3, color: const Color(0xFF334155)), const SizedBox(height: 2), Container(width: 32, height: 2.5, color: const Color(0xFF94A3B8))],
-          ),
-          Container(
-            width: double.infinity, height: 22, padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(3), border: Border.all(color: const Color(0xFFE2E8F0))),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: List.generate(16, (i) => Container(width: (i % 3 == 0) ? 2.5 : ((i % 2 == 0) ? 1.5 : 1.0), height: 14, color: const Color(0xFF0F172A))),
-            ),
-          ),
-          Center(child: Container(width: 40, height: 2, color: const Color(0xFF94A3B8))),
-        ],
-      ),
+  Widget _buildLivePreview(
+    BuildContext context,
+    ThermalLabelSpec spec,
+    bool showPrice,
+  ) {
+    final vehicleModelText = _workingPart.compatibleVehicles.isNotEmpty
+        ? _workingPart.compatibleVehicles.join(', ')
+        : 'Genel';
+    final barcodeToPrint = _resolveBarcodeString(_workingPart);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionTitle(
+          context,
+          title: 'CANLI ETİKET ÖNİZLEMESİ',
+          badge: spec.displayLabel,
+        ),
+        const SizedBox(height: 6),
+        ThermalLabel40x58Widget(
+          partName: _workingPart.name,
+          oemCode: _workingPart.oemCode ?? '-',
+          compatibleVehicles: vehicleModelText,
+          qrData: barcodeToPrint,
+          brand: _workingPart.brand,
+          location: _workingPart.location,
+          sellPrice: _workingPart.sellPrice,
+          showPrice: showPrice,
+          spec: spec,
+        ),
+      ],
     );
   }
 
-  Widget _build2DWireframe() {
-    return Container(
-      height: 76, 
-      width: double.infinity, 
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Column(
-        children: [
-          const Center(
-            child: Text(
-              'ON-PAR',
-              style: TextStyle(
-                fontSize: 8,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.8,
-                color: AppColors.corporateNavy,
-              ),
+  Widget _buildQuantityInput(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Container(
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppColors.surface(context),
+              borderRadius: BorderRadius.circular(ErpTheme.inputRadius),
+              border: Border.all(color: AppColors.borderStrong(context)),
             ),
-          ),
-          const SizedBox(height: 2),
-          Expanded(
             child: Row(
               children: [
+                IconButton(
+                  onPressed:
+                      _quantity > 1 ? () => _updateQuantity(_quantity - 1) : null,
+                  icon: const Icon(Icons.remove, size: 18),
+                  visualDensity: VisualDensity.compact,
+                ),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start, 
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      Container(width: 48, height: 3.5, color: const Color(0xFF334155)), 
-                      Container(width: 32, height: 3, color: const Color(0xFF64748B)), 
-                      Container(width: 40, height: 2.5, color: const Color(0xFF94A3B8)),
-                    ],
+                  child: TextField(
+                    controller: _quantityController,
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    style: ErpTheme.tabular(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary(context),
+                    ),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    onChanged: (val) {
+                      final parsed = int.tryParse(val);
+                      if (parsed != null && parsed > 0) {
+                        setState(() => _quantity = parsed);
+                      }
+                    },
                   ),
                 ),
-                const SizedBox(width: 4),
-                Container(
-                  width: 34, 
-                  height: 34, 
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFCBD5E1))),
-                  child: const Center(
-                    child: Icon(Icons.qr_code_2, size: 26, color: AppColors.corporateNavy),
-                  ),
+                IconButton(
+                  onPressed: () => _updateQuantity(_quantity + 1),
+                  icon: const Icon(Icons.add, size: 18),
+                  visualDensity: VisualDensity.compact,
                 ),
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildQuantityInput() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  height: 48,
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFCBD5E1))),
-                  child: Row(
-                    children: [
-                      IconButton(onPressed: _quantity > 1 ? () => _updateQuantity(_quantity - 1) : null, icon: const Icon(Icons.remove, size: 20), color: AppColors.corporateNavy),
-                      Expanded(
-                        child: TextField(
-                          controller: _quantityController, keyboardType: TextInputType.number, textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.corporateNavy),
-                          decoration: const InputDecoration(border: InputBorder.none, contentPadding: EdgeInsets.zero),
-                          onChanged: (val) {
-                            final parsed = int.tryParse(val);
-                            if (parsed != null && parsed > 0) setState(() => _quantity = parsed);
-                          },
-                        ),
-                      ),
-                      IconButton(onPressed: () => _updateQuantity(_quantity + 1), icon: const Icon(Icons.add, size: 20), color: AppColors.corporateNavy),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              _buildPresetChip('+5', 5),
-              const SizedBox(width: 6),
-              _buildPresetChip('+10', 10),
-              const SizedBox(width: 6),
-              _buildStockMatchChip(),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPresetChip(String label, int addCount) {
-    return InkWell(
-      onTap: () => _updateQuantity(_quantity + addCount),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        height: 48, padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
-        alignment: Alignment.center,
-        child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-      ),
-    );
-  }
-
-  Widget _buildStockMatchChip() {
-    final stock = widget.part.stockQuantity;
-    return InkWell(
-      onTap: stock > 0 ? () => _updateQuantity(stock) : null,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        height: 48, padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFDE68A))),
-        alignment: Alignment.center,
-        child: Text('Tümü ($stock)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
-      ),
-    );
-  }
-
-  Widget _buildActionButtons() {
-    return Column(
-      children: [
-        SizedBox(
-          height: 52,
-          width: double.infinity,
-          child: ElevatedButton(
-            onPressed: _isPrinting ? null : _handlePrint,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.energeticOrange,
-              foregroundColor: Colors.white,
-              elevation: 3,
-              shadowColor: const Color(0x66FF6B00),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            ),
-            child: _isPrinting
-                ? const Row(
-                    mainAxisAlignment: MainAxisAlignment.center, 
-                    children: [
-                      SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)), 
-                      SizedBox(width: 12), 
-                      Text('Yazıcıya Gönderiliyor...', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                    ],
-                  )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.center, 
-                    children: [
-                      const Icon(Icons.print, size: 22, color: Colors.white), 
-                      const SizedBox(width: 10), 
-                      Text('Termal Yazıcıya Gönder (${widget.printerName})', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Colors.white)),
-                    ],
-                  ),
-          ),
         ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 48,
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: _isPrinting ? null : _handlePdfPrint,
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 20, color: AppColors.corporateNavy),
-            label: const Text(
-              'PDF Olarak Önizle & Yazdır (40×58 mm)',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.corporateNavy,
-              ),
-            ),
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              backgroundColor: const Color(0xFFF8FAFC),
-            ),
-          ),
-        ),
+        const SizedBox(width: 8),
+        _buildPresetChip(context, '+5', 5),
+        const SizedBox(width: 6),
+        _buildPresetChip(context, '+10', 10),
+        const SizedBox(width: 6),
+        _buildStockMatchChip(context),
       ],
+    );
+  }
+
+  Widget _buildPresetChip(BuildContext context, String label, int addCount) {
+    return OutlinedButton(
+      onPressed: () => _updateQuantity(_quantity + addCount),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(44, 42),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+      ),
+      child: Text(
+        label,
+        style: ErpTheme.tabular(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary(context),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStockMatchChip(BuildContext context) {
+    final stock = _workingPart.stockQuantity;
+    return OutlinedButton(
+      onPressed: stock > 0 ? () => _updateQuantity(stock) : null,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(64, 42),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        side: BorderSide(color: AppColors.warningAmber.withValues(alpha: 0.45)),
+        backgroundColor: AppColors.warningAmber.withValues(alpha: 0.08),
+      ),
+      child: Text(
+        'Stok ($stock)',
+        style: ErpTheme.tabular(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: AppColors.warningAmber,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionButtons(
+    BuildContext context,
+    DualPrinterSettings printerPrefs,
+  ) {
+    final targetName =
+        printerPrefs.thermalPrinterName ?? '4BARCODE / PalmX DXP-400';
+
+    return SizedBox(
+      height: 46,
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        onPressed: _isPrinting ? null : _handleGuaranteedDualEnginePrint,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.energeticOrange,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(ErpTheme.buttonRadius),
+          ),
+        ),
+        icon: _isPrinting
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Icon(Icons.print_rounded, size: 19),
+        label: Text(
+          _isPrinting
+              ? 'Yazıcıya Gönderiliyor...'
+              : 'Etiket Yazdır ($targetName)',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
     );
   }
 }

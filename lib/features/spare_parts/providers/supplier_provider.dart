@@ -1,8 +1,7 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/network/dio_client.dart';
-import '../../../core/network/dio_error_handler.dart';
 import '../models/supplier_model.dart';
+import '../models/supplier_transaction_model.dart';
+import '../models/spare_part_model.dart';
 import '../repositories/supplier_repository.dart';
 
 final supplierRepositoryProvider = Provider<SupplierRepository>((ref) {
@@ -10,124 +9,102 @@ final supplierRepositoryProvider = Provider<SupplierRepository>((ref) {
 });
 
 class SupplierNotifier extends AsyncNotifier<List<Supplier>> {
-  List<Supplier> _parseSuppliersList(dynamic rawData) {
-    if (rawData == null) return [];
-    final List<dynamic> list;
-    if (rawData is List) {
-      list = rawData;
-    } else if (rawData is Map) {
-      list = (rawData['data'] ?? rawData['items'] ?? rawData['suppliers'] ?? []) as List<dynamic>;
-    } else {
-      return [];
-    }
-    final suppliers = <Supplier>[];
-    for (final item in list) {
-      if (item is Map) {
-        try {
-          final supplier = Supplier.fromJson(Map<String, dynamic>.from(item));
-          if (!supplier.isDeleted) {
-            suppliers.add(supplier);
-          }
-        } catch (_) {}
-      }
-    }
-    return suppliers;
-  }
-
   @override
   Future<List<Supplier>> build() async {
-    try {
-      Response response;
-      try {
-        response = await dioClient.get('/api/suppliers');
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          response = await dioClient.get('/suppliers');
-        } else {
-          rethrow;
-        }
-      }
-      return _parseSuppliersList(response.data);
-    } catch (e) {
-      return <Supplier>[];
-    }
+    final repo = ref.read(supplierRepositoryProvider);
+    return await repo.getSuppliers();
   }
 
-  /// [KURAL 2]: Trailing Slash OLMADAN Tedarikçi Ekleme (POST)
-  Future<void> addSupplier(Supplier supplier) async {
+  /// Yeni Tedarikçi Ekleme
+  Future<Supplier> addSupplier(Supplier supplier) async {
     try {
-      try {
-        await dioClient.post(
-          '/api/suppliers',
-          data: supplier.toJson(),
-        );
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          await dioClient.post(
-            '/suppliers',
-            data: supplier.toJson(),
-          );
-        } else {
-          rethrow;
-        }
-      }
+      final repo = ref.read(supplierRepositoryProvider);
+      final created = await repo.addSupplier(supplier);
       ref.invalidateSelf();
-    } on DioException catch (e) {
-      throw Exception('Tedarikçi eklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+      return created;
     } catch (e) {
       rethrow;
     }
   }
 
-  /// [KURAL 2]: Trailing Slash OLMADAN Tedarikçi Güncelleme (PUT)
-  /// Backend rotası: @app.put("/suppliers/{supplier_id}")
-  Future<void> updateSupplier(Supplier supplier) async {
+  /// Tedarikçi Bilgilerini Güncelleme
+  Future<Supplier> updateSupplier(Supplier supplier) async {
     if (supplier.id == null) {
       throw Exception('Güncellenecek tedarikçinin ID bilgisi eksik!');
     }
 
     try {
-      try {
-        await dioClient.put(
-          '/api/suppliers/${supplier.id}',
-          data: supplier.toJson(),
-        );
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          await dioClient.put(
-            '/suppliers/${supplier.id}',
-            data: supplier.toJson(),
-          );
-        } else {
-          rethrow;
-        }
-      }
+      final repo = ref.read(supplierRepositoryProvider);
+      final updated = await repo.updateSupplier(supplier);
       ref.invalidateSelf();
-    } on DioException catch (e) {
-      throw Exception('Güncelleme başarısız: ${DioErrorHandler.getErrorMessage(e)}');
+      ref.invalidate(supplierHistoryProvider(supplier.id!));
+      return updated;
     } catch (e) {
-      throw Exception('Güncelleme hatası: $e');
+      rethrow;
     }
   }
 
-  /// [KURAL 2]: Trailing Slash OLMADAN Tedarikçi Silme (DELETE)
-  /// Backend rotası: @app.delete("/suppliers/{supplier_id}")
+  /// Tedarikçi Silme (Soft-Delete)
   Future<void> deleteSupplier(dynamic id) async {
     try {
-      try {
-        await dioClient.delete('/api/suppliers/$id');
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 404 || e.response?.statusCode == 307) {
-          await dioClient.delete('/suppliers/$id');
-        } else {
-          rethrow;
-        }
-      }
+      final repo = ref.read(supplierRepositoryProvider);
+      await repo.deleteSupplier(id);
       ref.invalidateSelf();
-    } on DioException catch (e) {
-      throw Exception('Silme işlemi başarısız: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Silme hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Tedarikçi Cari Hareketi Ekleme (Ödeme Yap / Tediye, Mal Alımı, İade)
+  Future<void> addTransaction({
+    required dynamic supplierId,
+    required double amount,
+    required String transactionType, // 'ODEME', 'MAL_ALIMI', 'IADE', 'DEVIR'
+    String paymentMethod = 'Nakit',
+    String? documentNo,
+    String? description,
+  }) async {
+    try {
+      final repo = ref.read(supplierRepositoryProvider);
+      await repo.addTransaction(
+        supplierId: supplierId,
+        amount: amount,
+        transactionType: transactionType,
+        paymentMethod: paymentMethod,
+        documentNo: documentNo,
+        description: description,
+      );
+      // Tedarikçi listesini ve açık ekstreyi yenile
+      ref.invalidateSelf();
+      ref.invalidate(supplierHistoryProvider(supplierId.toString()));
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// Tedarikçiden Hızlı Mal / Stok Girişi
+  Future<Map<String, dynamic>> stockIn({
+    required dynamic supplierId,
+    required List<Map<String, dynamic>> items,
+    String? documentNo,
+    String paymentMethod = 'Açık Hesap',
+    String? description,
+  }) async {
+    try {
+      final repo = ref.read(supplierRepositoryProvider);
+      final result = await repo.stockIn(
+        supplierId: supplierId,
+        items: items,
+        documentNo: documentNo,
+        paymentMethod: paymentMethod,
+        description: description,
+      );
+      ref.invalidateSelf();
+      ref.invalidate(supplierHistoryProvider(supplierId.toString()));
+      ref.invalidate(supplierPartsProvider(supplierId.toString()));
+      return result;
+    } catch (e) {
+      rethrow;
     }
   }
 }
@@ -148,6 +125,21 @@ final supplierSearchQueryProvider =
       SupplierSearchNotifier.new,
     );
 
+/// Tedarikçi Ekstre ve Hesap Geçmişi İçin AutoDispose FutureProvider
+final supplierHistoryProvider =
+    FutureProvider.family.autoDispose<SupplierHistorySummary, String>((ref, supplierId) async {
+  final repo = ref.read(supplierRepositoryProvider);
+  return await repo.getSupplierHistory(supplierId);
+});
+
+/// Tedarikçiye Ait Yedek Parçaları Listeleyen AutoDispose FutureProvider
+final supplierPartsProvider =
+    FutureProvider.family.autoDispose<List<SparePart>, String>((ref, supplierId) async {
+  final repo = ref.read(supplierRepositoryProvider);
+  return await repo.getSupplierParts(supplierId);
+});
+
+/// Arama ve Filtreleme Sağlayıcısı
 final filteredSuppliersProvider = Provider<AsyncValue<List<Supplier>>>((ref) {
   final query = ref.watch(supplierSearchQueryProvider).trim().toLowerCase();
   final suppliersAsync = ref.watch(supplierProvider);
@@ -159,7 +151,8 @@ final filteredSuppliersProvider = Provider<AsyncValue<List<Supplier>>>((ref) {
       final personMatch = s.contactPerson?.toLowerCase().contains(query) ?? false;
       final phoneMatch = s.phone?.contains(query) ?? false;
       final taxMatch = s.taxNumber?.contains(query) ?? false;
-      return nameMatch || personMatch || phoneMatch || taxMatch;
+      final ibanMatch = s.iban?.toLowerCase().contains(query) ?? false;
+      return nameMatch || personMatch || phoneMatch || taxMatch || ibanMatch;
     }).toList();
   });
 });
