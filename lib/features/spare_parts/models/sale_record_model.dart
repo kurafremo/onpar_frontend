@@ -22,6 +22,17 @@ class SaleRecord {
   final DateTime? createdAt;
   final int? customerId;
 
+  /// Esnek fiyatlandırma (opsiyonel): katalog liste fiyatı, satır iskontosu, cariye yazılan kısım.
+  final double? listUnitPrice;
+  final double? discountAmount;
+  final double? creditAmount;
+  final double? unitBuyPrice;
+
+  /// İstemci tarafı satır indirimi (sunucuya `line_discount_mode/value` olarak gider).
+  final String? lineDiscountMode;
+  final double? lineDiscountValue;
+  final bool allowBelowCost;
+
   SaleRecord({
     this.id,
     String? clientTransactionId,
@@ -42,6 +53,13 @@ class SaleRecord {
     this.notes,
     this.createdAt,
     this.customerId,
+    this.listUnitPrice,
+    this.discountAmount,
+    this.creditAmount,
+    this.unitBuyPrice,
+    this.lineDiscountMode,
+    this.lineDiscountValue,
+    this.allowBelowCost = false,
   }) : clientTransactionId = clientTransactionId ?? const Uuid().v4();
 
   bool get isTorosVirman =>
@@ -149,6 +167,10 @@ class SaleRecord {
       notes: rawNote,
       createdAt: _parseDate(rawDate),
       customerId: json['customer_id'] != null ? int.tryParse(json['customer_id'].toString()) : null,
+      listUnitPrice: json['list_unit_price'] == null ? null : _parseDouble(json['list_unit_price']),
+      discountAmount: json['discount_amount'] == null ? null : _parseDouble(json['discount_amount']),
+      creditAmount: json['credit_amount'] == null ? null : _parseDouble(json['credit_amount']),
+      unitBuyPrice: json['unit_buy_price'] == null ? null : _parseDouble(json['unit_buy_price']),
     );
   }
 
@@ -178,6 +200,11 @@ class SaleRecord {
       if (vehiclePlate != null && vehiclePlate!.isNotEmpty) 'vehicle_plate': vehiclePlate,
       if (vehicleBrandModel != null && vehicleBrandModel!.isNotEmpty) 'vehicle_brand_model': vehicleBrandModel,
       if (customerId != null) 'customer_id': customerId,
+      if (lineDiscountMode != null && (lineDiscountValue ?? 0) > 0) ...{
+        'line_discount_mode': lineDiscountMode,
+        'line_discount_value': lineDiscountValue,
+      },
+      if (allowBelowCost) 'allow_below_cost': true,
     };
   }
 }

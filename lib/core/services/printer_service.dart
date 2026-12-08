@@ -13,6 +13,7 @@ import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'erp_pdf_fonts.dart';
+import 'label_layout.dart';
 import 'windows_raw_printer.dart';
 
 enum ThermalLabelTemplate {
@@ -897,6 +898,33 @@ class PrinterService {
 
     final copies = quantity < 1 ? 1 : quantity;
 
+    // 100×70 1D ve 60×40 / 58×40 QR: TSPL ile birebir aynı dot yerleşimi (çok satırlı Araç sarma)
+    final layout = labelLayoutForSpec(
+      resolvedSpec,
+      partName: safeName,
+      oemCode: safeOem,
+      brand: safeBrand,
+      compatibleVehicles: safeVehicles,
+      barcodeData: cleanCode,
+      location: safeLoc,
+      priceText: priceStr,
+    );
+    if (layout != null) {
+      for (int i = 0; i < copies; i++) {
+        pdf.addPage(
+          pw.Page(
+            pageFormat: PdfPageFormat(
+              resolvedSpec.widthMm * PdfPageFormat.mm,
+              resolvedSpec.heightMm * PdfPageFormat.mm,
+              marginAll: 0,
+            ),
+            build: (_) => _buildDotLayoutPage(layout, fonts),
+          ),
+        );
+      }
+      return pdf.save();
+    }
+
     for (int i = 0; i < copies; i++) {
       pdf.addPage(
         pw.Page(
@@ -929,6 +957,93 @@ class PrinterService {
     }
 
     return pdf.save();
+  }
+
+  /// 100×70 1D ve 60×40 / 58×40 QR için ortak dot yerleşimi; diğer ölçülerde `null`.
+  static LabelLayout? labelLayoutForSpec(
+    ThermalLabelSpec rawSpec, {
+    required String partName,
+    required String oemCode,
+    required String brand,
+    required String compatibleVehicles,
+    required String barcodeData,
+    String? location,
+    String? priceText,
+  }) {
+    final s = rawSpec.clamped();
+    if (s.matches(100, 70) && s.symbology == LabelSymbology.linear1D) {
+      return buildLargeLabelLayout(
+        partName: partName,
+        brand: brand,
+        vehicles: compatibleVehicles,
+        oem: oemCode,
+        barcodeData: barcodeData,
+        location: location,
+        priceText: priceText,
+        dateText: _formatPrintDate(),
+      );
+    }
+    if ((s.matches(60, 40) || s.matches(58, 40)) &&
+        s.symbology == LabelSymbology.qr2D) {
+      return buildSmallLabelLayout(
+        partName: partName,
+        brand: brand,
+        vehicles: compatibleVehicles,
+        oem: oemCode,
+        qrData: barcodeData,
+        location: location,
+        priceText: priceText,
+        dateText: _formatPrintDate(),
+        widthMm: s.widthMm.round(),
+        heightMm: s.heightMm.round(),
+      );
+    }
+    return null;
+  }
+
+  /// Dot yerleşimini 203 DPI PDF sayfasına (Motor B / GDI) birebir aktarır.
+  static pw.Widget _buildDotLayoutPage(LabelLayout layout, _CachedPdfFonts fonts) {
+    const dot = PdfPageFormat.mm / 8; // 1 dot = 0.125 mm
+    final c = layout.code;
+    return pw.Stack(
+      children: [
+        for (final l in layout.lines)
+          pw.Positioned(
+            left: l.x * dot,
+            top: l.y * dot,
+            child: pw.Text(
+              l.text,
+              maxLines: 1,
+              style: pw.TextStyle(
+                font: l.bold || l.font.id == '3' ? fonts.bold : fonts.regular,
+                fontSize: l.height * dot * 0.92,
+              ),
+            ),
+          ),
+        pw.Positioned(
+          left: c.x * dot,
+          top: c.y * dot,
+          child: c.isQr
+              ? pw.BarcodeWidget(
+                  barcode: pw.Barcode.qrCode(),
+                  data: c.data,
+                  width: c.qrSize * dot,
+                  height: c.qrSize * dot,
+                  drawText: false,
+                  color: PdfColors.black,
+                )
+              : pw.BarcodeWidget(
+                  barcode: resolve1DBarcode(c.data),
+                  data: c.data,
+                  width: (layout.widthDots - 2 * c.x) * dot,
+                  height: (c.height + 26) * dot,
+                  drawText: true,
+                  color: PdfColors.black,
+                  textStyle: pw.TextStyle(font: fonts.bold, fontSize: 18 * dot),
+                ),
+        ),
+      ],
+    );
   }
 
   /// 203 DPI keskinliğinde ölçeklenen 1D (Code128 / EAN-13) etiket düzeni (20–118 mm uyumlu)
@@ -2029,46 +2144,26 @@ class PrinterService {
     String? location,
     double? sellPrice,
   }) {
-    final safePartName = _tsplSafe(partName);
-    final safeOem = _tsplSafe(oemCode.isNotEmpty ? oemCode : '-');
-    final safeBrand = _tsplSafe(brand.isNotEmpty ? brand : 'Belirtilmemis');
-    final safeModel = _tsplSafe(model.isNotEmpty ? model : 'Genel');
-    final safeLocation = location != null ? _tsplSafe(location) : '';
-    final safeCode = _tsplSafe(barcodeData.isNotEmpty ? barcodeData : 'ONPAR-0');
-    final copies = quantity < 1 ? 1 : quantity;
-
-    final dateText = _formatPrintDate();
-    int currentY = 120;
-    final buf = StringBuffer()
-      ..writeln('SIZE 100 mm, 70 mm')
-      ..writeln('GAP 2 mm, 0 mm')
-      ..writeln('DIRECTION 1')
-      ..writeln('REFERENCE 0,0')
-      ..writeln('CLS')
-      ..writeln('TEXT 120,42,"3",0,2,2,"ON-PAR OTOMOTIV"')
-      ..writeln('TEXT 590,52,"1",0,1,1,"$dateText"');
-
-    buf.writeln('TEXT 120,$currentY,"2",0,1,1,"Urun: $safePartName"');
-    currentY += 50;
-    buf.writeln('TEXT 120,$currentY,"2",0,1,1,"Marka: $safeBrand"');
-    currentY += 50;
-    buf.writeln('TEXT 120,$currentY,"2",0,1,1,"Arac: $safeModel"');
-    currentY += 50;
-
-    if (safeLocation.isNotEmpty) {
-      buf.writeln('TEXT 120,$currentY,"2",0,1,1,"** $safeLocation **"');
-      currentY += 50;
-    }
-
     final priceSuffix = (sellPrice != null && sellPrice > 0)
-        ? ' | ${sellPrice.toStringAsFixed(2)} TL'
-        : '';
-    buf.writeln('TEXT 120,$currentY,"2",0,1,1,"OEM: $safeOem$priceSuffix"');
-    currentY += 70;
-
-    buf.writeln('BARCODE 120,$currentY,"128",100,1,0,2,2,"$safeCode"');
-    buf.writeln('PRINT $copies,1');
-    return buf.toString();
+        ? '${sellPrice.toStringAsFixed(2)} TL'
+        : null;
+    final layout = buildLargeLabelLayout(
+      partName: _tsplSafe(partName),
+      brand: _tsplSafe(brand.isNotEmpty ? brand : 'Belirtilmemis'),
+      vehicles: _tsplSafe(model.isNotEmpty ? model : 'Genel'),
+      oem: _tsplSafe(oemCode.isNotEmpty ? oemCode : '-'),
+      barcodeData: _tsplSafe(barcodeData.isNotEmpty ? barcodeData : 'ONPAR-0'),
+      location: location != null ? _tsplSafe(location) : null,
+      priceText: priceSuffix,
+      dateText: _formatPrintDate(),
+    );
+    return layoutToTspl(
+      layout,
+      widthMm: 100,
+      heightMm: 70,
+      copies: quantity,
+      sanitize: _tsplSafe,
+    );
   }
 
   /// 100×70 mm Büyük Etiket Doğrudan TSPL Yazdır (Eski API uyumluluğu)
@@ -2119,71 +2214,27 @@ class PrinterService {
     int widthMm = 60,
     int heightMm = 40,
   }) {
-    final safePartName = _tsplSafe(partName);
-    final safeOem = _tsplSafe(oemCode.isNotEmpty ? oemCode : '-');
-    final safeBrand = _tsplSafe(brand.isNotEmpty ? brand : '-');
-    final safeModel = _tsplSafe(model.isNotEmpty ? model : 'Genel');
-    final safeLocation = location != null ? _tsplSafe(location) : '';
-    final safeQr = _tsplSafe(qrData.isNotEmpty ? qrData : 'ONPAR-0');
-    final copies = quantity < 1 ? 1 : quantity;
-
-    String line1Name = safePartName;
-    String line2Name = '';
-    if (safePartName.length > 18) {
-      line1Name = safePartName.substring(0, 18);
-      line2Name = safePartName.length > 36
-          ? '${safePartName.substring(18, 33)}...'
-          : safePartName.substring(18);
-    }
-    final safeBrandTruncated =
-        safeBrand.length > 17 ? '${safeBrand.substring(0, 14)}...' : safeBrand;
-    final safeModelTruncated =
-        safeModel.length > 16 ? '${safeModel.substring(0, 13)}...' : safeModel;
-    final safeOemTruncated =
-        safeOem.length > 17 ? '${safeOem.substring(0, 14)}...' : safeOem;
-
-    final qrX = widthMm >= 60 ? 300 : 280;
-    final dateText = _formatPrintDate();
-
-    final buf = StringBuffer()
-      ..writeln('SIZE $widthMm mm, $heightMm mm')
-      ..writeln('GAP 2 mm, 0 mm')
-      ..writeln('DIRECTION 1')
-      ..writeln('REFERENCE 0,0')
-      ..writeln('CLS')
-      ..writeln('TEXT 20,14,"3",0,1,1,"ON-PAR"');
-
-    if (sellPrice != null && sellPrice > 0) {
-      buf.writeln(
-        'TEXT $qrX,16,"2",0,1,1,"${sellPrice.toStringAsFixed(2)} TL"',
-      );
-    } else {
-      buf.writeln('TEXT $qrX,18,"1",0,1,1,"$dateText"');
-    }
-
-    int curY = 52;
-    buf.writeln('TEXT 20,$curY,"1",0,1,1,"Urun: $line1Name"');
-    curY += 24;
-    if (line2Name.isNotEmpty) {
-      buf.writeln('TEXT 20,$curY,"1",0,1,1,"$line2Name"');
-      curY += 24;
-    }
-    buf.writeln('TEXT 20,$curY,"1",0,1,1,"Mrk: $safeBrandTruncated"');
-    curY += 24;
-    buf.writeln('TEXT 20,$curY,"1",0,1,1,"Arac: $safeModelTruncated"');
-    curY += 24;
-
-    if (safeLocation.isNotEmpty) {
-      buf.writeln('TEXT 20,$curY,"1",0,1,1,"*$safeLocation*"');
-      curY += 24;
-    }
-
-    buf.writeln('TEXT 20,$curY,"1",0,1,1,"OEM: $safeOemTruncated"');
-
-    // Sağ tarafa sabit 2D QR Kod
-    buf.writeln('QRCODE $qrX,55,L,4,A,0,"$safeQr"');
-    buf.writeln('PRINT $copies,1');
-    return buf.toString();
+    final layout = buildSmallLabelLayout(
+      partName: _tsplSafe(partName),
+      brand: _tsplSafe(brand.isNotEmpty ? brand : '-'),
+      vehicles: _tsplSafe(model.isNotEmpty ? model : 'Genel'),
+      oem: _tsplSafe(oemCode.isNotEmpty ? oemCode : '-'),
+      qrData: _tsplSafe(qrData.isNotEmpty ? qrData : 'ONPAR-0'),
+      location: location != null ? _tsplSafe(location) : null,
+      priceText: (sellPrice != null && sellPrice > 0)
+          ? '${sellPrice.toStringAsFixed(2)} TL'
+          : null,
+      dateText: _formatPrintDate(),
+      widthMm: widthMm,
+      heightMm: heightMm,
+    );
+    return layoutToTspl(
+      layout,
+      widthMm: widthMm,
+      heightMm: heightMm,
+      copies: quantity,
+      sanitize: _tsplSafe,
+    );
   }
 
   /// 40×58 mm Termal Etiket Doğrudan TSPL Yazdır (Eski API uyumluluğu)

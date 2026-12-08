@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/hardware_barcode_service.dart';
 import '../../../core/services/printer_service.dart';
@@ -38,6 +39,9 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
   String? _selectedSupplierId;
   bool _isLoading = false;
   bool _isAiLoading = false;
+
+  /// Son OEM çözümleyici yanıtı (doğrulama rozeti, kaynaklar, alternatif kodlar)
+  Map<String, dynamic>? _aiResult;
   bool _barcodeHighlighted = false;
   VoidCallback? _unregisterBarcodeHandler;
   Timer? _highlightTimer;
@@ -163,12 +167,16 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
       if (!mounted) return;
 
       setState(() {
+        _aiResult = Map<String, dynamic>.from(data);
         if (data['brand'] != null && data['brand'].toString().isNotEmpty) {
           _brandController.text = data['brand'].toString();
         }
-        if (data['oem_code'] != null &&
-            data['oem_code'].toString().isNotEmpty) {
-          _oemController.text = data['oem_code'].toString();
+        final oem = (data['oem_code'] ?? '').toString().trim();
+        // Barkod (EAN/GTIN) asla OEM alanına kopyalanmaz.
+        if (oem.isNotEmpty &&
+            oem != barcode &&
+            !PrinterService.isValidEan13(oem)) {
+          _oemController.text = oem;
         }
         final partTitle = data['name'] ?? data['product_type'];
         if (partTitle != null && partTitle.toString().isNotEmpty) {
@@ -211,11 +219,24 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
 
       HapticFeedback.mediumImpact();
       if (mounted) {
-        AppSnackBar.showSuccess(
-          context,
-          'Parça bilgileri, Marka ve OEM otomatik olarak dolduruldu.',
-          behavior: SnackBarBehavior.fixed,
-        );
+        final status = (data['verification_status'] ?? '').toString();
+        if (status == 'NOT_FOUND') {
+          AppSnackBar.showWarning(
+            context,
+            (data['warning'] ??
+                    'Doğrulanmış bilgi bulunamadı; alanları elle doldurun.')
+                .toString(),
+            behavior: SnackBarBehavior.fixed,
+          );
+        } else {
+          AppSnackBar.showSuccess(
+            context,
+            status == 'VERIFIED'
+                ? 'Parça bilgileri kaynaklarla doğrulandı ve dolduruldu.'
+                : 'Kısmi doğrulama: bilgileri kaydetmeden önce kontrol edin.',
+            behavior: SnackBarBehavior.fixed,
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -259,11 +280,13 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
         location: _locationController.text.trim().isEmpty
             ? null
             : _locationController.text.trim(),
-        buyPrice: double.tryParse(
+        buyPrice:
+            double.tryParse(
               _buyPriceController.text.replaceAll(',', '.').trim(),
             ) ??
             0.0,
-        sellPrice: double.tryParse(
+        sellPrice:
+            double.tryParse(
               _sellPriceController.text.replaceAll(',', '.').trim(),
             ) ??
             0.0,
@@ -273,8 +296,9 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
         supplierId: _selectedSupplierId,
       );
 
-      final createdPart =
-          await ref.read(sparePartsProvider.notifier).addPart(newPart);
+      final createdPart = await ref
+          .read(sparePartsProvider.notifier)
+          .addPart(newPart);
 
       if (mounted) {
         setState(() => _isLoading = false);
@@ -314,9 +338,7 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
 
     return Scaffold(
       backgroundColor: AppColors.bg(context),
-      appBar: AppBar(
-        title: const Text('Yeni Yedek Parça Kartı'),
-      ),
+      appBar: AppBar(title: const Text('Yeni Yedek Parça Kartı')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 880),
@@ -344,13 +366,15 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 220),
                         decoration: BoxDecoration(
-                          borderRadius:
-                              BorderRadius.circular(ErpTheme.inputRadius),
+                          borderRadius: BorderRadius.circular(
+                            ErpTheme.inputRadius,
+                          ),
                           boxShadow: _barcodeHighlighted
                               ? [
                                   BoxShadow(
-                                    color: AppColors.energeticOrange
-                                        .withValues(alpha: 0.28),
+                                    color: AppColors.energeticOrange.withValues(
+                                      alpha: 0.28,
+                                    ),
                                     blurRadius: 8,
                                     spreadRadius: 1,
                                   ),
@@ -361,8 +385,10 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                           controller: _barcodeController,
                           textInputAction: TextInputAction.search,
                           onFieldSubmitted: (raw) {
-                            final cleaned = HardwareBarcodeService
-                                .normalizeScannedBarcode(raw);
+                            final cleaned =
+                                HardwareBarcodeService.normalizeScannedBarcode(
+                                  raw,
+                                );
                             if (cleaned.isNotEmpty) {
                               _barcodeController.text = cleaned;
                               if (_oemController.text.trim().isEmpty &&
@@ -394,15 +420,15 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                             ),
                             suffixIcon:
                                 !HardwareBarcodeService.isDesktopPlatform
-                                    ? IconButton(
-                                        icon: const Icon(
-                                          Icons.camera_alt_outlined,
-                                          size: 18,
-                                        ),
-                                        tooltip: 'Kamera ile Tara',
-                                        onPressed: _scanBarcodeWithCamera,
-                                      )
-                                    : null,
+                                ? IconButton(
+                                    icon: const Icon(
+                                      Icons.camera_alt_outlined,
+                                      size: 18,
+                                    ),
+                                    tooltip: 'Kamera ile Tara',
+                                    onPressed: _scanBarcodeWithCamera,
+                                  )
+                                : null,
                           ),
                         ),
                       ),
@@ -440,7 +466,8 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                                 setState(() => _selectedSupplierId = value),
                           );
                         },
-                        loading: () => const LinearProgressIndicator(minHeight: 2),
+                        loading: () =>
+                            const LinearProgressIndicator(minHeight: 2),
                         error: (_, _) => const SizedBox.shrink(),
                       ),
                       const SizedBox(height: 12),
@@ -473,6 +500,7 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                           ),
                         ],
                       ),
+                      ..._buildOemAlternativeChips(context),
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -547,8 +575,8 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                               ),
                               keyboardType:
                                   const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
+                                    decimal: true,
+                                  ),
                               decoration: _inputDec(
                                 'Alış Fiyatı (₺) *',
                                 icon: Icons.south_west_rounded,
@@ -577,8 +605,8 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
                               ),
                               keyboardType:
                                   const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
+                                    decimal: true,
+                                  ),
                               decoration: _inputDec(
                                 'Satış Fiyatı (₺) *',
                                 icon: Icons.north_east_rounded,
@@ -669,6 +697,216 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
     );
   }
 
+  /// OEM alanının altında tıklanabilir Alternatif OEM / Üretici (MPN) kodları.
+  List<Widget> _buildOemAlternativeChips(BuildContext context) {
+    final r = _aiResult;
+    if (r == null) return const [];
+    final barcode = _barcodeController.text.trim();
+    final codes = <String, String>{}; // kod -> etiket
+    void addCode(Object? v, String label) {
+      final c = (v ?? '').toString().trim();
+      if (c.isEmpty || c == barcode || PrinterService.isValidEan13(c)) return;
+      codes.putIfAbsent(c, () => label);
+    }
+
+    addCode(r['manufacturer_code'], 'MPN');
+    final alts = r['oem_alternatives'];
+    if (alts is List) {
+      for (final a in alts) {
+        addCode(a, 'OEM');
+      }
+    }
+    if (codes.isEmpty) return const [];
+    return [
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Alternatif kodlar:',
+            style: TextStyle(
+              fontSize: 11.5,
+              color: AppColors.textSecondary(context),
+            ),
+          ),
+          for (final e in codes.entries)
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: Text(
+                e.value,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              label: Text(
+                e.key,
+                style: const TextStyle(fontFamily: 'Consolas', fontSize: 12),
+              ),
+              tooltip: 'OEM alanına yaz',
+              onPressed: () {
+                setState(() => _oemController.text = e.key);
+                AppSnackBar.showSuccess(
+                  context,
+                  'OEM alanı güncellendi: ${e.key}',
+                  behavior: SnackBarBehavior.fixed,
+                );
+              },
+            ),
+        ],
+      ),
+    ];
+  }
+
+  Future<void> _openSourceUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) return;
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      AppSnackBar.showError(
+        context,
+        'Bağlantı açılamadı.',
+        behavior: SnackBarBehavior.fixed,
+      );
+    }
+  }
+
+  /// Doğrulama rozeti + güven + uyarı + kaynak özeti.
+  Widget _buildAiVerificationSummary(BuildContext context) {
+    final r = _aiResult!;
+    final status = (r['verification_status'] ?? 'NOT_FOUND').toString();
+    final (label, color, icon) = switch (status) {
+      'VERIFIED' => (
+        'Doğrulandı',
+        AppColors.successGreen,
+        Icons.verified_rounded,
+      ),
+      'PARTIAL' => ('Kısmi', AppColors.energeticOrange, Icons.rule_rounded),
+      _ => ('Bulunamadı', AppColors.dangerRed, Icons.help_outline_rounded),
+    };
+    final conf = num.tryParse((r['confidence'] ?? '').toString());
+    final warning = (r['warning'] ?? '').toString().trim();
+    final sources = (r['sources'] is List ? r['sources'] as List : const [])
+        .whereType<Map>()
+        .toList();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: color.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 14, color: color),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (conf != null)
+                Text(
+                  'Güven: %${(conf * 100).clamp(0, 100).round()}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary(context),
+                  ),
+                ),
+              Text(
+                sources.isEmpty ? 'Kaynak yok' : '${sources.length} kaynak',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: AppColors.textSecondary(context),
+                ),
+              ),
+            ],
+          ),
+          if (warning.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  size: 14,
+                  color: AppColors.energeticOrange,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(warning, style: const TextStyle(fontSize: 11.5)),
+                ),
+              ],
+            ),
+          ],
+          if (sources.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final s in sources.take(5))
+              InkWell(
+                onTap: (s['url'] ?? '').toString().isEmpty
+                    ? null
+                    : () => _openSourceUrl(s['url'].toString()),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      Icon(
+                        (s['url'] ?? '').toString().isEmpty
+                            ? Icons.storage_rounded
+                            : Icons.link_rounded,
+                        size: 13,
+                        color: AppColors.accentBlue,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          [
+                            (s['source_name'] ?? 'Kaynak').toString(),
+                            if ((s['title'] ?? '').toString().isNotEmpty &&
+                                s['title'].toString() !=
+                                    s['source_name'].toString())
+                              s['title'].toString(),
+                          ].join(' — '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.accentBlue,
+                            decoration: (s['url'] ?? '').toString().isEmpty
+                                ? TextDecoration.none
+                                : TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildAiAssistantCard(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
@@ -677,64 +915,73 @@ class _AddPartPageState extends ConsumerState<AddPartPage> {
         borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
         border: Border.all(color: AppColors.border(context)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: AppColors.energeticOrange.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(ErpTheme.buttonRadius),
-            ),
-            child: const Icon(
-              Icons.manage_search_rounded,
-              color: AppColors.energeticOrange,
-              size: 18,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Akıllı Parça & OEM Çözümleyici',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary(context),
-                    fontSize: 13,
-                  ),
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.energeticOrange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(ErpTheme.buttonRadius),
                 ),
-                Text(
-                  'Barkod veya isimden marka, OEM ve uyumlu araçları otomatik sorgular',
-                  style: TextStyle(
-                    color: AppColors.textSecondary(context),
-                    fontSize: 11.5,
-                  ),
+                child: const Icon(
+                  Icons.manage_search_rounded,
+                  color: AppColors.energeticOrange,
+                  size: 18,
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          ElevatedButton.icon(
-            onPressed: _isAiLoading ? null : _fetchAiSmartBarcode,
-            icon: _isAiLoading
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Akıllı Parça & OEM Çözümleyici',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(context),
+                        fontSize: 13,
+                      ),
                     ),
-                  )
-                : const Icon(Icons.bolt_rounded, size: 16),
-            label: Text(_isAiLoading ? 'Sorgulanıyor' : 'Otomatik Doldur'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.energeticOrange,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            ),
+                    Text(
+                      'Barkod veya isimden marka, OEM ve uyumlu araçları otomatik sorgular',
+                      style: TextStyle(
+                        color: AppColors.textSecondary(context),
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: _isAiLoading ? null : _fetchAiSmartBarcode,
+                icon: _isAiLoading
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.bolt_rounded, size: 16),
+                label: Text(_isAiLoading ? 'Sorgulanıyor' : 'Otomatik Doldur'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.energeticOrange,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                ),
+              ),
+            ],
           ),
+          if (_aiResult != null) _buildAiVerificationSummary(context),
         ],
       ),
     );

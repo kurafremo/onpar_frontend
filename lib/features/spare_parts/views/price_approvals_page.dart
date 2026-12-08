@@ -9,6 +9,7 @@ import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../models/pending_approval_model.dart';
 import '../providers/price_approvals_provider.dart';
+import 'price_research_report.dart';
 
 /// Patron ve Yönetici Fiyat Değişiklik Onay Masası (Optimistic UI & State Locking)
 class PriceApprovalsPage extends ConsumerStatefulWidget {
@@ -263,6 +264,11 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
       appBar: AppBar(
         title: const Text('Fiyat Onay Masası'),
         actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.travel_explore_rounded, size: 18),
+            label: const Text('Şimdi Fiyat Tara'),
+            onPressed: () => showManualPriceResearch(context, ref),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Yenile',
@@ -530,15 +536,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                         color: AppColors.textTertiary(context),
                                       ),
                                     ),
-                              Text(
-                                item.sourceSite ?? '-',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary(context),
-                                ),
-                              ),
+                              PriceSourceSummary(item: item),
                               Text(
                                 '₺${item.currentPrice.toStringAsFixed(2)}',
                                 style: ErpTheme.tabular(
@@ -735,16 +733,11 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                   ),
                                 ],
                               ),
-                              if (item.sourceSite != null &&
-                                  item.sourceSite!.isNotEmpty) ...[
+                              if (item.hasEvidence ||
+                                  (item.sourceSite != null &&
+                                      item.sourceSite!.isNotEmpty)) ...[
                                 const SizedBox(height: 8),
-                                Text(
-                                  'Kaynak: ${item.sourceSite}',
-                                  style: TextStyle(
-                                    color: AppColors.textSecondary(context),
-                                    fontSize: 11.5,
-                                  ),
-                                ),
+                                PriceSourceSummary(item: item, expanded: true),
                               ],
                               const SizedBox(height: 12),
                               Row(

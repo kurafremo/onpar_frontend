@@ -46,7 +46,14 @@ class CustomerRepository {
     }
   }
 
-  Future<void> addCustomerTransaction(int customerId, double amount, String description, String type) async {
+  Future<void> addCustomerTransaction(
+    int customerId,
+    double amount,
+    String description,
+    String type, {
+    double? discountAmount,
+    String? paymentMethod,
+  }) async {
     try {
       try {
         await dioClient.post(
@@ -55,6 +62,8 @@ class CustomerRepository {
             'amount': amount,
             'description': description,
             'transaction_type': type, // 'TAHSILAT' veya 'BORCLANDIRMA'
+            if (discountAmount != null && discountAmount > 0) 'discount_amount': discountAmount,
+            'payment_method': ?paymentMethod,
           },
         );
       } on DioException catch (e) {

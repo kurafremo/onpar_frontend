@@ -14,6 +14,9 @@ class WorkOrderItem {
   final String? barcode;
   final DateTime? createdAt;
 
+  /// Parça kaleminin birim alış maliyeti (zararına satış uyarısı için; opsiyonel).
+  final double? unitCost;
+
   WorkOrderItem({
     required this.id,
     required this.workOrderId,
@@ -28,6 +31,7 @@ class WorkOrderItem {
     this.oemCode,
     this.barcode,
     this.createdAt,
+    this.unitCost,
   });
 
   factory WorkOrderItem.fromJson(Map<String, dynamic> json) {
@@ -49,6 +53,7 @@ class WorkOrderItem {
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString())
           : null,
+      unitCost: (json['unit_cost'] as num?)?.toDouble(),
     );
   }
 }
@@ -108,6 +113,11 @@ class WorkOrder {
   final String? mechanicName;
   final List<WorkOrderItem> items;
 
+  /// Esnek fiyatlandırma ve bakım takibi (opsiyonel; eski sunucuda null).
+  final int? nextServiceKm;
+  final double? subtotalAmount;
+  final double? partsCostAmount;
+
   WorkOrder({
     required this.id,
     required this.orderNumber,
@@ -153,7 +163,14 @@ class WorkOrder {
     this.customerOnparBalance = 0.0,
     this.mechanicName,
     this.items = const [],
+    this.nextServiceKm,
+    this.subtotalAmount,
+    this.partsCostAmount,
   });
+
+  /// İndirim öncesi ara toplam (sunucu göndermezse parça + işçilik).
+  double get effectiveSubtotal =>
+      subtotalAmount ?? (totalPartsAmount + totalLaborAmount);
 
   bool get isUrgent => priority.toUpperCase() == 'URGENT';
 
@@ -241,6 +258,9 @@ class WorkOrder {
           (json['customer_onpar_balance'] as num?)?.toDouble() ?? 0.0,
       mechanicName: json['mechanic_name'] as String?,
       items: itemsList,
+      nextServiceKm: (json['next_service_km'] as num?)?.toInt(),
+      subtotalAmount: (json['subtotal_amount'] as num?)?.toDouble(),
+      partsCostAmount: (json['parts_cost_amount'] as num?)?.toDouble(),
     );
   }
 

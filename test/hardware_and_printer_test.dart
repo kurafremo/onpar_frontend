@@ -226,12 +226,12 @@ void main() {
     );
     expect(smallTspl, contains('SIZE 60 mm, 40 mm'));
     expect(smallTspl, contains('GAP 2 mm, 0 mm'));
-    expect(smallTspl, contains('TEXT 20,14,"3",0,1,1,"ON-PAR"'));
+    expect(smallTspl, contains('TEXT 16,12,"3",0,1,1,"ON-PAR"'));
     expect(smallTspl, contains('Urun: Bosch On Fren Bala'));
     expect(smallTspl, contains('Mrk: Bosch'));
     expect(smallTspl, contains('*A-12*'));
     expect(smallTspl, contains('OEM: 0986494660'));
-    expect(smallTspl, contains('QRCODE 300,55,L,4,A,0,"8690001234567"'));
+    expect(smallTspl, contains('QRCODE 380,12,L,4,A,0,"8690001234567"'));
     expect(smallTspl, contains('PRINT 2,1'));
     expect(smallTspl, isNot(contains('Ö')));
     expect(smallTspl, isNot(contains('ı')));
@@ -251,13 +251,13 @@ void main() {
       location: 'B-04',
     );
     expect(largeTspl, contains('SIZE 100 mm, 70 mm'));
-    expect(largeTspl, contains('TEXT 120,42,"3",0,2,2,"ON-PAR OTOMOTIV"'));
+    expect(largeTspl, contains('TEXT 32,28,"3",0,2,2,"ON-PAR OTOMOTIV"'));
     expect(largeTspl, contains('** B-04 **'));
 
     final generatedCode = PrinterService.generateOnParBarcode(partId: '42');
     expect(generatedCode, matches(RegExp(r'^ONPAR-\d{6}$')));
-    expect(largeTspl, contains('BARCODE 120,'));
-    expect(largeTspl, contains('"128",100,1,0,2,2,"3276428263038"'));
+    expect(largeTspl, contains('BARCODE 32,'));
+    expect(largeTspl, contains('"128",96,1,0,2,2,"3276428263038"'));
     expect(largeTspl, contains('PRINT 3,1'));
 
     final compactTspl = PrinterService.buildTsplBySpec(

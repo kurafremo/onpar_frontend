@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/utils/erp_discount.dart';
 import '../models/spare_part_model.dart';
 
 // Sepetteki her bir ürünü ve miktarını tutacak sınıf
@@ -6,12 +7,56 @@ class CartItem {
   final SparePart part;
   final int quantity;
 
-  CartItem({required this.part, this.quantity = 1});
+  /// Yalnız bu satış için özel birim fiyat (katalog değişmez). `null` = katalog satış fiyatı.
+  final double? unitPriceOverride;
+
+  /// Satır indirimi (% veya ₺). `null` = indirim yok.
+  final DiscountMode? lineDiscountMode;
+  final double? lineDiscountValue;
+
+  CartItem({
+    required this.part,
+    this.quantity = 1,
+    this.unitPriceOverride,
+    this.lineDiscountMode,
+    this.lineDiscountValue,
+  });
+
+  /// Uygulanan birim fiyat.
+  double get unitPrice => unitPriceOverride ?? part.sellPrice;
+
+  /// Satır brüt/indirim/net (kuruş hassasiyetinde).
+  LineTotal get line =>
+      computeLineTotal(unitPrice, quantity, lineDiscountMode, lineDiscountValue);
+
+  double get netTotal => line.net;
+
+  /// Katalog fiyatından farklı fiyat veya satır indirimi var mı?
+  bool get hasCustomPricing =>
+      (unitPriceOverride != null && toCents(unitPriceOverride!) != toCents(part.sellPrice)) ||
+      (lineDiscountMode != null && (lineDiscountValue ?? 0) > 0);
 
   CartItem copyWith({SparePart? part, int? quantity}) {
     return CartItem(
       part: part ?? this.part,
       quantity: quantity ?? this.quantity,
+      unitPriceOverride: unitPriceOverride,
+      lineDiscountMode: lineDiscountMode,
+      lineDiscountValue: lineDiscountValue,
+    );
+  }
+
+  CartItem withPricing({
+    double? unitPriceOverride,
+    DiscountMode? lineDiscountMode,
+    double? lineDiscountValue,
+  }) {
+    return CartItem(
+      part: part,
+      quantity: quantity,
+      unitPriceOverride: unitPriceOverride,
+      lineDiscountMode: lineDiscountMode,
+      lineDiscountValue: lineDiscountValue,
     );
   }
 }
@@ -64,6 +109,26 @@ class CartNotifier extends Notifier<List<CartItem>> {
     }
   }
 
+  /// Satır fiyatı / satır indirimi (yalnız bu satış; katalog değişmez).
+  void setLinePricing(
+    String partId, {
+    double? unitPriceOverride,
+    DiscountMode? lineDiscountMode,
+    double? lineDiscountValue,
+  }) {
+    state = [
+      for (final item in state)
+        if (item.part.id == partId)
+          item.withPricing(
+            unitPriceOverride: unitPriceOverride,
+            lineDiscountMode: lineDiscountMode,
+            lineDiscountValue: lineDiscountValue,
+          )
+        else
+          item,
+    ];
+  }
+
   // Sepeti tamamen boşalt
   void clearCart() {
     state = [];
@@ -71,7 +136,7 @@ class CartNotifier extends Notifier<List<CartItem>> {
 
   // Sepetin genel toplam tutarını hesapla
   double get totalPrice {
-    return state.fold(0, (sum, item) => sum + (item.part.sellPrice * item.quantity));
+    return fromCents(state.fold<int>(0, (sum, item) => sum + toCents(item.netTotal)));
   }
 }
 

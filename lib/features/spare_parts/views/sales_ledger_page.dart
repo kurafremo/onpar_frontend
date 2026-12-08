@@ -14,6 +14,9 @@ import '../providers/auth_provider.dart';
 import 'receipt_detail_page.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/csv_export_service.dart';
+import '../../../core/utils/erp_discount.dart';
+import '../repositories/erp_admin_repository.dart';
+import '../providers/customer_provider.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/plate_utils.dart';
 import '../../../core/utils/snackbar_utils.dart';
@@ -51,7 +54,7 @@ final dailyLedgerSalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((
   final selectedDate = ref.watch(ledgerDateProvider);
   final plate = ref.watch(ledgerPlateFilterProvider);
   final role = ref.watch(userRoleProvider).value;
-  final isAdmin = role == 'admin' || role == 'patron';
+  final isAdmin = isManagerOrOwner(role);
   final repository = ref.read(sparePartRepositoryProvider);
 
   // Plaka filtresi sunucu tarafında (GET /api/sales/history?plate=) yapılır.
@@ -203,6 +206,102 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     final today = ErpDatePicker.dateOnly(DateTime.now());
     if (target.isAfter(today) || target.isBefore(DateTime(2020, 1, 1))) return;
     ref.read(ledgerDateProvider.notifier).setDate(target);
+  }
+
+  /// Patron: tamamlanmış satışın tutarını/iskontosunu sonradan düzelt (kasa/cari senkron + audit).
+  void _showAdjustSaleModal(SaleRecord sale) {
+    final currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+    final totalCtrl = TextEditingController(text: sale.totalPrice.toStringAsFixed(2));
+    final noteCtrl = TextEditingController();
+    var saving = false;
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setD) {
+          final nt = double.tryParse(totalCtrl.text.replaceAll(',', '.'));
+          final delta = nt == null ? null : round2(nt - sale.totalPrice);
+          final cost = (sale.unitBuyPrice ?? 0) * sale.quantity;
+          final below = nt != null && isBelowCost(nt, cost);
+          return AlertDialog(
+            title: Text('Tutar / İskonto Düzelt • ${sale.partName ?? ''}', overflow: TextOverflow.ellipsis),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${sale.quantity} adet • Mevcut tutar ${currency.format(sale.totalPrice)}'
+                    '${sale.listUnitPrice != null ? ' • Liste ${currency.format(sale.listUnitPrice! * sale.quantity)}' : ''}',
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: totalCtrl,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Yeni Satır Tutarı (₺)', isDense: true),
+                    onChanged: (_) => setD(() {}),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(labelText: 'Düzeltme Notu (zorunlu)', isDense: true),
+                  ),
+                  if (delta != null && delta != 0) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      delta < 0
+                          ? 'Müşteriye iade / cari düşümü: ${currency.format(-delta)}'
+                          : 'Ek tahsilat / cari borç: ${currency.format(delta)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                  if (below)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Zararına Satış Uyarısı: yeni tutar alış maliyetinin altında.',
+                        style: TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Vazgeç')),
+              FilledButton(
+                onPressed: saving || nt == null || nt < 0 || delta == 0
+                    ? null
+                    : () async {
+                        if (noteCtrl.text.trim().length < 3) {
+                          AppSnackBar.showWarning(dCtx, 'Düzeltme notu zorunludur.');
+                          return;
+                        }
+                        setD(() => saving = true);
+                        try {
+                          await ref.read(erpAdminRepositoryProvider).adjustSale(
+                                int.parse(sale.id!),
+                                newTotal: nt,
+                                note: noteCtrl.text.trim(),
+                              );
+                          ref.invalidate(dailyLedgerSalesProvider);
+                          ref.invalidate(customerProvider);
+                          if (dCtx.mounted) Navigator.pop(dCtx);
+                          if (mounted) AppSnackBar.showSuccess(context, 'Satış tutarı düzeltildi.');
+                        } catch (e) {
+                          if (dCtx.mounted) {
+                            setD(() => saving = false);
+                            AppSnackBar.showError(dCtx, 'Düzeltilemedi: ${DioErrorHandler.getErrorMessage(e)}');
+                          }
+                        }
+                      },
+                child: Text(saving ? 'Kaydediliyor…' : 'Düzelt'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   void _deleteSaleRecord(SaleRecord sale) {
@@ -720,7 +819,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     ).format(selectedDate);
 
     final roleAsync = ref.watch(userRoleProvider);
-    final isAdmin = roleAsync.value == 'admin' || roleAsync.value == 'patron';
+    final isAdmin = isManagerOrOwner(roleAsync.value);
     final isWide = MediaQuery.sizeOf(context).width >= 860;
 
     return Scaffold(
@@ -1141,6 +1240,23 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                         onPressed: () =>
                                             _showEditSaleModal(sale),
                                       ),
+                                      if (isAdmin && sale.id != null)
+                                        IconButton(
+                                          icon: const Icon(
+                                            Icons.percent_rounded,
+                                            size: 16,
+                                            color: AppColors.accentBlue,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 28,
+                                            minHeight: 28,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                          tooltip: 'Tutar / İskonto Düzelt (Patron)',
+                                          onPressed: () =>
+                                              _showAdjustSaleModal(sale),
+                                        ),
                                       IconButton(
                                         icon: const Icon(
                                           Icons.delete_outline_rounded,
@@ -1271,6 +1387,17 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                       visualDensity: VisualDensity.compact,
                                       onPressed: () => _showEditSaleModal(sale),
                                     ),
+                                    if (sale.id != null)
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.percent_rounded,
+                                          size: 17,
+                                          color: AppColors.accentBlue,
+                                        ),
+                                        tooltip: 'Tutar / İskonto Düzelt',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => _showAdjustSaleModal(sale),
+                                      ),
                                     IconButton(
                                       icon: const Icon(
                                         Icons.delete_outline_rounded,

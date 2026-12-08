@@ -66,6 +66,24 @@ class TorosVehicleDetailPage extends ConsumerWidget {
             ),
             orElse: () => const SizedBox.shrink(),
           ),
+          if (isAdmin)
+            detailAsync.maybeWhen(
+              data: (detail) => IconButton(
+                icon: const Icon(Icons.no_crash_outlined),
+                tooltip: 'Araç / Plaka Sil (Arşive Taşı)',
+                onPressed: () async {
+                  final deleted = await VehicleEditActions.delete(
+                    context,
+                    ref,
+                    detail.vehicle,
+                  );
+                  if (deleted && context.mounted) {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+              ),
+              orElse: () => const SizedBox.shrink(),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Yenile',
@@ -433,7 +451,7 @@ class TorosVehicleDetailPage extends ConsumerWidget {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    '${wo.createdAt != null ? DateFormat("dd.MM.yyyy HH:mm").format(wo.createdAt!.toLocal()) : "-"}  •  ${wo.mileageIn ?? 0} KM  •  ${wo.statusTitleTr}',
+                                    '${wo.createdAt != null ? DateFormat("dd.MM.yyyy HH:mm").format(wo.createdAt!.toLocal()) : "-"}  •  ${wo.mileageIn ?? 0} KM  •  ${wo.statusTitleTr}${wo.nextServiceKm != null ? '  •  Sonraki bakım: ${wo.nextServiceKm} KM' : ''}',
                                     style: ErpTheme.tabular(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w500,

@@ -10,6 +10,20 @@ import '../../../core/utils/snackbar_utils.dart';
 
 const _secureStorage = FlutterSecureStorage();
 
+/// Yönetici/Patron rol adları (backend `api/deps.py::MANAGER_ROLES` ile birebir).
+const Set<String> kManagerRoleNames = {
+  'admin',
+  'patron',
+  'owner',
+  'yonetici',
+  'yönetici',
+  'manager',
+};
+
+/// Merkezi yetki kontrolü: admin, patron, owner veya yönetici ise `true`.
+bool isManagerOrOwner(String? rawRole) =>
+    kManagerRoleNames.contains((rawRole ?? '').trim().toLowerCase());
+
 /// Kurumsal ERP Rol Tanımları (RBAC)
 enum UserRole {
   admin,
@@ -19,10 +33,8 @@ enum UserRole {
   /// JWT veya API'den gelen rol dizgesini standart enum değerine dönüştürür
   static UserRole fromString(String? rawRole) {
     final normalized = (rawRole ?? '').trim().toLowerCase();
+    if (isManagerOrOwner(normalized)) return UserRole.admin;
     switch (normalized) {
-      case 'admin':
-      case 'patron':
-        return UserRole.admin;
       case 'mechanic':
       case 'usta':
         return UserRole.mechanic;
@@ -59,6 +71,9 @@ class AppUser {
         role = UserRole.fromString(role).canonicalName;
 
   bool get isAdmin => userRole == UserRole.admin;
+
+  /// Patron / Yönetici / Owner / Admin tam yetki (bkz. [isManagerOrOwner]).
+  bool get isManagerOrOwner => userRole == UserRole.admin;
   bool get isMechanic => userRole == UserRole.mechanic;
   bool get isPartsSales => userRole == UserRole.partsSales;
 

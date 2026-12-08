@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,6 +8,7 @@ import '../../../core/network/dio_error_handler.dart';
 import '../../../core/services/erp_pdf_helper.dart';
 import '../../../core/services/hardware_barcode_service.dart';
 import '../../../core/theme/erp_theme.dart';
+import '../../../core/utils/erp_discount.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/widgets/barcode_quick_action_dialog.dart';
 import '../../../core/widgets/erp_ui.dart';
@@ -683,6 +685,11 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
     );
     String selectedPaymentMethod = 'Nakit';
     String selectedTargetRegister = 'TOROS_KASA';
+    // Karma ödeme (ör. Nakit + Kart) ve kısmi tahsilat (kalan Toros carisine)
+    bool mixedPayment = false;
+    String secondPaymentMethod = 'Kredi Kartı';
+    final secondPayController = TextEditingController();
+    bool remainderToAccount = false;
     bool closeAfterPayment = true;
     bool isProcessingVirman = false;
     bool isClosingOrder = false;
@@ -1136,12 +1143,82 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                       fontWeight: FontWeight.w700,
                       color: AppColors.textPrimary(context),
                     ),
-                    decoration: const InputDecoration(
-                      labelText: 'Tahsil / İşlem Tutarı (₺)',
-                      prefixIcon: Icon(Icons.currency_lira),
+                    decoration: InputDecoration(
+                      labelText: mixedPayment
+                          ? '1. Ödeme Tutarı ($selectedPaymentMethod, ₺)'
+                          : 'Tahsil / İşlem Tutarı (₺)',
+                      prefixIcon: const Icon(Icons.currency_lira),
                       isDense: true,
                     ),
+                    onChanged: (_) => setModalState(() {}),
                   ),
+                  if (!isOnAccount) ...[
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: mixedPayment,
+                      title: const Text(
+                        'Karma Ödeme (ör. Nakit + Kart / Havale)',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      onChanged: (v) => setModalState(() => mixedPayment = v),
+                    ),
+                    if (mixedPayment)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: secondPaymentMethod,
+                              decoration: const InputDecoration(
+                                labelText: '2. Ödeme Yöntemi',
+                                isDense: true,
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 'Nakit', child: Text('Nakit')),
+                                DropdownMenuItem(value: 'Kredi Kartı', child: Text('Kredi Kartı')),
+                                DropdownMenuItem(value: 'Havale/EFT', child: Text('Havale / EFT')),
+                              ],
+                              onChanged: (v) => setModalState(
+                                () => secondPaymentMethod = v ?? secondPaymentMethod,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: secondPayController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: '2. Tutar (₺)',
+                                isDense: true,
+                              ),
+                              onChanged: (_) => setModalState(() {}),
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (canUseOnAccount)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: remainderToAccount,
+                        activeColor: AppColors.energeticOrange,
+                        title: Builder(
+                          builder: (_) {
+                            final a1 = double.tryParse(torosPayController.text.replaceAll(',', '.')) ?? 0;
+                            final a2 = mixedPayment
+                                ? (double.tryParse(secondPayController.text.replaceAll(',', '.')) ?? 0)
+                                : 0;
+                            final rest = round2(order.remainingAmount - a1 - a2);
+                            return Text(
+                              'Kısmi tahsilat: kalan ${_currencyFormat.format(rest > 0 ? rest : 0)} Toros carisine (Açık Hesap) yazılsın',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            );
+                          },
+                        ),
+                        onChanged: (v) => setModalState(() => remainderToAccount = v ?? false),
+                      ),
+                  ],
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
@@ -1183,6 +1260,79 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                               final amount = double.tryParse(
                                 torosPayController.text.replaceAll(',', '.'),
                               );
+                              final amount2 = mixedPayment
+                                  ? double.tryParse(
+                                      secondPayController.text.replaceAll(',', '.'),
+                                    )
+                                  : null;
+                              final useSplit = !isOnAccount &&
+                                  (mixedPayment || remainderToAccount);
+                              if (useSplit) {
+                                final parts = <PaymentPart>[
+                                  if (amount != null && amount > 0)
+                                    PaymentPart(selectedPaymentMethod, amount),
+                                  if (amount2 != null && amount2 > 0)
+                                    PaymentPart(secondPaymentMethod, amount2),
+                                ];
+                                try {
+                                  splitPayment(order.remainingAmount, parts);
+                                } catch (e) {
+                                  AppSnackBar.showError(
+                                    this.context,
+                                    'Ödeme toplamı kalan tutarı (${_currencyFormat.format(order.remainingAmount)}) aşıyor.',
+                                  );
+                                  return;
+                                }
+                                if (parts.isEmpty && !remainderToAccount) {
+                                  AppSnackBar.showError(this.context, 'Ödeme tutarı giriniz.');
+                                  return;
+                                }
+                                setModalState(() => isClosingOrder = true);
+                                try {
+                                  await ref
+                                      .read(torosRepositoryProvider)
+                                      .recordWorkOrderPayment(
+                                        order.id,
+                                        paymentMethod: selectedPaymentMethod,
+                                        targetRegister: selectedTargetRegister,
+                                        closeOrder: closeAfterPayment,
+                                        payments: parts
+                                            .map((p) => {
+                                                  ...p.toJson(),
+                                                  'target_register': selectedTargetRegister,
+                                                })
+                                            .toList(),
+                                        remainderToAccount: remainderToAccount,
+                                      );
+                                  ref.invalidate(workOrderDetailProvider(order.id));
+                                  ref.invalidate(serviceCustomersProvider);
+                                  ref.invalidate(torosMetricsProvider);
+                                  ref.invalidate(dailyLedgerSalesProvider);
+                                  ref.invalidate(executiveDashboardProvider);
+                                  ref.read(workOrdersProvider.notifier).refresh();
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  if (mounted) {
+                                    AppSnackBar.showSuccess(
+                                      this.context,
+                                      remainderToAccount
+                                          ? 'Tahsilat işlendi; kalan tutar Toros carisine yazıldı.'
+                                          : 'Karma tahsilat işlendi.',
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    AppSnackBar.showError(
+                                      this.context,
+                                      'Tahsilat işlenemedi: ${DioErrorHandler.getErrorMessage(e)}',
+                                    );
+                                  }
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setModalState(() => isClosingOrder = false);
+                                  }
+                                }
+                                return;
+                              }
                               if ((amount == null || amount <= 0) &&
                                   (!closeAfterPayment ||
                                       order.remainingAmount > 0)) {
@@ -1463,10 +1613,23 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                 : () => _handlePrintPdf(widget.workOrderId),
           ),
           orderAsync.maybeWhen(
-            data: (order) => IconButton(
+            data: (order) => PopupMenuButton<String>(
               icon: const Icon(Icons.share_rounded, color: AppColors.corporateNavy),
-              tooltip: 'WhatsApp Paylaş',
-              onPressed: () => _handleShareWhatsApp(order),
+              tooltip: 'WhatsApp',
+              onSelected: (v) {
+                if (v == 'quote') {
+                  _sendWhatsAppTemplate(order, ready: false);
+                } else if (v == 'ready') {
+                  _sendWhatsAppTemplate(order, ready: true);
+                } else {
+                  _handleShareWhatsApp(order);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'quote', child: Text('Fiyat Teklifi Gönder')),
+                PopupMenuItem(value: 'ready', child: Text('Aracınız Hazır')),
+                PopupMenuItem(value: 'form', child: Text('Servis Formu Özeti Paylaş')),
+              ],
             ),
             orElse: () => const SizedBox.shrink(),
           ),
@@ -2055,6 +2218,15 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                   fontSize: 14,
                                 ),
                               ),
+                              if (!isClosed || _isManager)
+                                IconButton(
+                                  tooltip: 'Fiyat / Adet / İndirim Düzenle',
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 19,
+                                  ),
+                                  onPressed: () => _showEditItemDialog(order, item),
+                                ),
                               if (!isClosed)
                                 IconButton(
                                   icon: const Icon(
@@ -2183,6 +2355,25 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                           ),
                         ],
                       ),
+                      if (order.discountAmount < 0) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Ek Ücret / Yuvarlama:',
+                              style: TextStyle(color: AppColors.successGreen),
+                            ),
+                            Text(
+                              '+${_currencyFormat.format(-order.discountAmount)}',
+                              style: ErpTheme.tabular(
+                                color: AppColors.successGreen,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (order.discountAmount > 0) ...[
                         const SizedBox(height: 6),
                         Row(
@@ -2224,6 +2415,22 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                           ),
                         ],
                       ),
+                      if (order.status != 'CANCELLED' &&
+                          (!isClosed || _isManager)) ...[
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: OutlinedButton.icon(
+                            onPressed: () => _showPricingDialog(order),
+                            icon: const Icon(Icons.percent_rounded, size: 18),
+                            label: Text(
+                              isClosed
+                                  ? 'Tutar / İskonto Düzelt (Patron)'
+                                  : 'Genel İndirim / Son Tutar',
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2283,6 +2490,379 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
         },
       ),
     );
+  }
+
+  // ===========================================================================
+  // ESNEK FİYATLANDIRMA: KALEM DÜZENLEME & 3 MODLU GENEL İNDİRİM
+  // ===========================================================================
+
+  bool get _isManager => ref.read(authStateProvider)?.isManagerOrOwner ?? false;
+
+  void _refreshOrder(int id) {
+    ref.invalidate(workOrderDetailProvider(id));
+    ref.invalidate(serviceCustomersProvider);
+    ref.invalidate(torosMetricsProvider);
+    ref.invalidate(dailyLedgerSalesProvider);
+    ref.read(workOrdersProvider.notifier).refresh();
+  }
+
+  /// Sunucunun 409 "Zararına Satış Uyarısı"nı Patron onayına çevirir.
+  Future<bool> _confirmBelowCost(String message) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        icon: const Icon(Icons.trending_down_rounded, color: AppColors.dangerRed, size: 34),
+        title: const Text(
+          'Zararına Satış Uyarısı',
+          style: TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w800),
+        ),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Vazgeç')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.dangerRed),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Patron Onayıyla Devam Et'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _runWithBelowCostGuard(Future<void> Function(bool allow) action) async {
+    try {
+      await action(false);
+    } catch (e) {
+      final msg = DioErrorHandler.getErrorMessage(e);
+      final is409 = e is DioException && e.response?.statusCode == 409;
+      if (is409 && _isManager && mounted && await _confirmBelowCost(msg)) {
+        await action(true);
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  void _showEditItemDialog(WorkOrder order, WorkOrderItem item) {
+    final qty = TextEditingController(text: item.quantity.toStringAsFixed(item.quantity % 1 == 0 ? 0 : 2));
+    final price = TextEditingController(text: item.unitPrice.toStringAsFixed(2));
+    final discVal = TextEditingController();
+    DiscountMode lineMode = DiscountMode.percent;
+    bool saving = false;
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setD) {
+          final q = double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
+          final u = double.tryParse(price.text.replaceAll(',', '.')) ?? 0;
+          final dv = double.tryParse(discVal.text.replaceAll(',', '.'));
+          LineTotal? lt;
+          String? err;
+          try {
+            lt = computeLineTotal(u, q, dv == null ? null : lineMode, dv);
+          } catch (e) {
+            err = e.toString().replaceFirst('Invalid argument(s): ', '');
+          }
+          final cost = (item.unitCost ?? 0) * q;
+          final below = lt != null && isBelowCost(lt.net, cost);
+          return AlertDialog(
+            title: Text('Kalemi Düzenle • ${item.description}', overflow: TextOverflow.ellipsis),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: qty,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: item.itemType == 'PART' ? 'Adet' : 'Saat / Adet',
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setD(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: price,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Birim Fiyat (₺)', isDense: true),
+                        onChanged: (_) => setD(() {}),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  Row(children: [
+                    SegmentedButton<DiscountMode>(
+                      segments: const [
+                        ButtonSegment(value: DiscountMode.percent, label: Text('%')),
+                        ButtonSegment(value: DiscountMode.amount, label: Text('₺')),
+                      ],
+                      selected: {lineMode},
+                      onSelectionChanged: (s) => setD(() => lineMode = s.first),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: discVal,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Satır İndirimi', isDense: true),
+                        onChanged: (_) => setD(() {}),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  if (err != null)
+                    Text(err, style: const TextStyle(color: AppColors.dangerRed))
+                  else if (lt != null)
+                    Text(
+                      'Brüt ${_currencyFormat.format(lt.gross)}  •  İndirim ${_currencyFormat.format(lt.discount)}  •  Net ${_currencyFormat.format(lt.net)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  if (below)
+                    Container(
+                      margin: const EdgeInsets.only(top: 10),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.dangerRed.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Zararına Satış Uyarısı: net tutar alış maliyetinin (${_currencyFormat.format(cost)}) altında.',
+                        style: const TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Yalnız bu iş emri için geçerlidir; katalog fiyatı değişmez.',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.textTertiary(context)),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Vazgeç')),
+              FilledButton(
+                onPressed: saving || err != null || q <= 0
+                    ? null
+                    : () async {
+                        setD(() => saving = true);
+                        try {
+                          await _runWithBelowCostGuard((allow) async {
+                            await ref.read(torosRepositoryProvider).updateWorkOrderItem(
+                                  order.id,
+                                  item.id,
+                                  quantity: q != item.quantity ? q : null,
+                                  unitPrice: u,
+                                  discountMode: dv != null && dv > 0 ? lineMode.apiValue : null,
+                                  discountValue: dv != null && dv > 0 ? dv : null,
+                                  allowBelowCost: allow,
+                                );
+                          });
+                          _refreshOrder(order.id);
+                          ref.invalidate(sparePartsProvider);
+                          if (dCtx.mounted) Navigator.pop(dCtx);
+                          if (mounted) AppSnackBar.showSuccess(context, 'Kalem güncellendi.');
+                        } catch (e) {
+                          if (mounted) {
+                            AppSnackBar.showError(context, 'Güncellenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+                          }
+                        } finally {
+                          if (dCtx.mounted) setD(() => saving = false);
+                        }
+                      },
+                child: Text(saving ? 'Kaydediliyor…' : 'Kaydet'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// 3 modlu genel indirim: % / ₺ / Anlaşılan Son Tutar (yukarı = ek ücret/yuvarlama).
+  void _showPricingDialog(WorkOrder order) {
+    final valueCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    DiscountMode mode = DiscountMode.finalTotal;
+    bool saving = false;
+    final subtotal = order.effectiveSubtotal;
+    final cost = order.partsCostAmount ?? 0;
+    final isClosedOrder = order.status == 'CLOSED';
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setD) {
+          final v = double.tryParse(valueCtrl.text.replaceAll(',', '.'));
+          double? disc;
+          String? err;
+          if (v != null) {
+            try {
+              disc = computeDiscount(subtotal, mode, v);
+            } catch (e) {
+              err = e.toString().replaceFirst('Invalid argument(s): ', '');
+            }
+          }
+          final newTotal = disc == null ? null : round2(subtotal - disc);
+          final below = newTotal != null && isBelowCost(newTotal, cost);
+          final delta = newTotal == null ? null : round2(newTotal - order.grandTotal);
+          return AlertDialog(
+            title: const Text('Genel İndirim / Son Tutar'),
+            content: SizedBox(
+              width: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Ara Toplam: ${_currencyFormat.format(subtotal)}  •  Mevcut: ${_currencyFormat.format(order.grandTotal)}'),
+                  const SizedBox(height: 12),
+                  SegmentedButton<DiscountMode>(
+                    segments: const [
+                      ButtonSegment(value: DiscountMode.percent, label: Text('A) Yüzde %')),
+                      ButtonSegment(value: DiscountMode.amount, label: Text('B) Tutar ₺')),
+                      ButtonSegment(value: DiscountMode.finalTotal, label: Text('C) Son Tutar')),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (s) => setD(() => mode = s.first),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: valueCtrl,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: mode == DiscountMode.percent
+                          ? 'İndirim Oranı (%)'
+                          : mode == DiscountMode.amount
+                              ? 'İndirim Tutarı (₺)'
+                              : 'Anlaşılan Son Tutar (₺)',
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setD(() {}),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: InputDecoration(
+                      labelText: isClosedOrder ? 'Düzeltme Notu (zorunlu)' : 'Not (opsiyonel)',
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (err != null)
+                    Text(err, style: const TextStyle(color: AppColors.dangerRed))
+                  else if (disc != null && newTotal != null) ...[
+                    Text(
+                      disc >= 0
+                          ? 'İskonto: -${_currencyFormat.format(disc)}'
+                          : 'Ek Ücret / Yuvarlama: +${_currencyFormat.format(-disc)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: disc >= 0 ? AppColors.dangerRed : AppColors.successGreen,
+                      ),
+                    ),
+                    Text(
+                      'Yeni Genel Toplam: ${_currencyFormat.format(newTotal)}',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                    ),
+                    if (order.paidAmount > 0 && delta != null && delta != 0)
+                      Text(
+                        delta < 0
+                            ? 'Tahsil edilenden fazlası iade/cari düzeltmesi olarak işlenir.'
+                            : 'Fark kalan bakiyeye eklenir.',
+                        style: TextStyle(fontSize: 11.5, color: AppColors.textTertiary(context)),
+                      ),
+                  ],
+                  if (below)
+                    Container(
+                      margin: const EdgeInsets.only(top: 10),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.dangerRed.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Zararına Satış Uyarısı: yeni toplam parça maliyetinin (${_currencyFormat.format(cost)}) altında.',
+                        style: const TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Vazgeç')),
+              FilledButton(
+                onPressed: saving || v == null || err != null
+                    ? null
+                    : () async {
+                        if (isClosedOrder && noteCtrl.text.trim().length < 3) {
+                          AppSnackBar.showWarning(context, 'Teslim edilmiş kayıtta düzeltme notu zorunludur.');
+                          return;
+                        }
+                        setD(() => saving = true);
+                        try {
+                          await _runWithBelowCostGuard((allow) async {
+                            await ref.read(torosRepositoryProvider).updateWorkOrderPricing(
+                                  order.id,
+                                  mode: mode.apiValue,
+                                  value: v,
+                                  note: noteCtrl.text,
+                                  allowBelowCost: allow,
+                                );
+                          });
+                          _refreshOrder(order.id);
+                          if (dCtx.mounted) Navigator.pop(dCtx);
+                          if (mounted) AppSnackBar.showSuccess(context, 'Fiyatlandırma güncellendi.');
+                        } catch (e) {
+                          if (mounted) {
+                            AppSnackBar.showError(context, 'Güncellenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+                          }
+                        } finally {
+                          if (dCtx.mounted) setD(() => saving = false);
+                        }
+                      },
+                child: Text(saving ? 'Kaydediliyor…' : 'Uygula'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// WhatsApp wa.me şablonları: Fiyat Teklifi / Aracınız Hazır.
+  Future<void> _sendWhatsAppTemplate(WorkOrder order, {required bool ready}) async {
+    final phone = normalizeWhatsAppPhone(order.customerPhone ?? order.guestCustomerPhone ?? order.deliveredByPhone);
+    final plate = order.vehiclePlate ?? order.plateNumber ?? '';
+    final ops = order.items
+        .map((i) => '• ${i.description} x${i.quantity % 1 == 0 ? i.quantity.toStringAsFixed(0) : i.quantity} = ${_currencyFormat.format(i.totalPrice)}')
+        .join('\n');
+    final net = ready ? order.remainingAmount : order.grandTotal;
+    final text = ready
+        ? 'Sayın ${order.customerName ?? order.guestCustomerName ?? 'Müşterimiz'},\n'
+            '$plate plakalı aracınızın işlemleri tamamlanmıştır, teslim almaya hazırdır.\n\n'
+            '*Yapılan İşlemler:*\n$ops\n\n'
+            '*Ödenecek Net Tutar: ${_currencyFormat.format(net)}*\n'
+            '${order.nextServiceKm != null ? 'Sonraki bakım: ${order.nextServiceKm} KM\n' : ''}'
+            'Toros Tamirhane'
+        : 'Sayın ${order.customerName ?? order.guestCustomerName ?? 'Müşterimiz'},\n'
+            '$plate plakalı aracınız için fiyat teklifimiz (İş Emri #${order.orderNumber}):\n\n'
+            '$ops\n\n'
+            '${order.discountAmount > 0 ? 'İskonto: -${_currencyFormat.format(order.discountAmount)}\n' : ''}'
+            '*Toplam: ${_currencyFormat.format(net)}*\n'
+            'Onayınızı bekliyoruz. Toros Tamirhane';
+    final uri = Uri.parse('https://wa.me/${phone ?? ''}?text=${Uri.encodeComponent(text)}');
+    if (phone == null && mounted) {
+      AppSnackBar.showWarning(context, 'Müşteri telefonu yok; WhatsApp numara seçimiyle açılıyor.');
+    }
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && mounted) {
+      AppSnackBar.showError(context, 'WhatsApp açılamadı.');
+    }
   }
 
   Widget _infoPill(IconData icon, String label) {

@@ -168,6 +168,23 @@ class TorosRepository {
     await dioClient.delete(TorosApiRoutes.serviceCustomerDetail(id));
   }
 
+  /// Patron: Toros müşteri bakiyesini doğrudan ayarlar (yeni bakiye veya fark, zorunlu not).
+  Future<void> adjustServiceCustomerBalance(
+    int id, {
+    double? newBalance,
+    double? delta,
+    required String note,
+  }) async {
+    await dioClient.post(
+      '/api/toros/customers/$id/balance-adjust',
+      data: {
+        'new_balance': ?newBalance,
+        'delta': ?delta,
+        'note': note,
+      },
+    );
+  }
+
   Future<ServiceCustomerTransaction> addServiceCustomerTransaction(
     int serviceCustomerId, {
     required String transactionType,
@@ -176,6 +193,7 @@ class TorosRepository {
     String targetRegister = 'TOROS_KASA',
     int? workOrderId,
     String? description,
+    double? discountAmount,
   }) async {
     final response = await dioClient.post(
       TorosApiRoutes.serviceCustomerTransactions(serviceCustomerId),
@@ -186,6 +204,8 @@ class TorosRepository {
         'target_register': targetRegister,
         'work_order_id': ?workOrderId,
         'description': ?_nonEmpty(description),
+        if (discountAmount != null && discountAmount > 0)
+          'discount_amount': discountAmount,
       },
     );
     return ServiceCustomerTransaction.fromJson(
@@ -289,9 +309,15 @@ class TorosRepository {
   // 3. İŞ EMİRLERİ (WORK ORDERS) & TAHSİLAT
   // ===========================================================================
 
-  /// Kayıtlı aracın bilgilerini düzenler (PUT /api/toros/vehicles/{id}). Plaka değişmez.
+  /// Kayıtlı aracın bilgilerini düzenler (PUT /api/toros/vehicles/{id}).
+  /// [plate] verilirse plaka değişir (sunucu normalize eder); [serviceCustomerId] sahip devridir,
+  /// [unlinkCustomer] araç sahibini kaldırır.
   Future<void> updateVehicle(
     int vehicleId, {
+    String? plate,
+    int? serviceCustomerId,
+    bool unlinkCustomer = false,
+    String? transferNote,
     String? brand,
     String? model,
     int? year,
@@ -305,6 +331,10 @@ class TorosRepository {
     await dioClient.put(
       TorosApiRoutes.vehicleDetail(vehicleId),
       data: {
+        'plate': ?_nonEmpty(plate),
+        'toros_customer_id': ?serviceCustomerId,
+        if (unlinkCustomer) 'unlink_customer': true,
+        'transfer_note': ?_nonEmpty(transferNote),
         'brand': ?brand,
         'model': ?model,
         'year': ?year,
@@ -316,6 +346,11 @@ class TorosRepository {
         'notes': ?notes,
       },
     );
+  }
+
+  /// Aracı arşivler (Patron). Açık iş emri varsa sunucu 409 + `work_order_id` döner.
+  Future<void> deleteVehicle(int vehicleId) async {
+    await dioClient.delete(TorosApiRoutes.vehicleDetail(vehicleId));
   }
 
   Future<List<WorkOrder>> getWorkOrders({
@@ -456,8 +491,16 @@ class TorosRepository {
     bool clearEstimatedDelivery = false,
     double? estimatedCost,
     DateTime? createdAt,
+    int? nextServiceKm,
+    int? serviceCustomerId,
+    bool clearCustomer = false,
+    String? plate,
   }) async {
     final data = <String, dynamic>{
+      'next_service_km': ?nextServiceKm,
+      'toros_customer_id': ?serviceCustomerId,
+      if (clearCustomer) 'clear_customer': true,
+      'plate': ?_nonEmpty(plate),
       'complaint': ?complaint,
       'diagnosis': ?diagnosis,
       'intake_notes': ?intakeNotes,
@@ -483,28 +526,35 @@ class TorosRepository {
 
   /// İş emri / servis geçmişi kaydını siler (yalnız Yönetici). Tahsilatlı kayıtlar sunucuda reddedilir;
   /// stoktan düşülmüş parçalar OnPar stoğuna iade edilir.
-  Future<Map<String, dynamic>> deleteWorkOrder(int id) async {
-    final response = await dioClient.delete(TorosApiRoutes.workOrderDetail(id));
+  Future<Map<String, dynamic>> deleteWorkOrder(int id, {bool reversePayments = false}) async {
+    final response = await dioClient.delete(
+      TorosApiRoutes.workOrderDetail(id),
+      queryParameters: reversePayments ? {'reverse_payments': true} : null,
+    );
     final body = response.data;
     return body is Map ? Map<String, dynamic>.from(body) : <String, dynamic>{};
   }
 
   Future<Map<String, dynamic>> recordWorkOrderPayment(
     int workOrderId, {
-    required double amount,
-    required String paymentMethod,
+    double? amount,
+    String paymentMethod = 'Nakit',
     String targetRegister = 'TOROS_KASA',
     bool closeOrder = true,
     String? description,
+    List<Map<String, dynamic>>? payments,
+    bool remainderToAccount = false,
   }) async {
     final response = await dioClient.post(
       TorosApiRoutes.workOrderPayment(workOrderId),
       data: {
-        'amount': amount,
+        'amount': ?amount,
         'payment_method': paymentMethod,
         'target_register': targetRegister,
         'close_order': closeOrder,
         'description': ?_nonEmpty(description),
+        'payments': ?payments,
+        if (remainderToAccount) 'remainder_to_account': true,
       },
     );
     return Map<String, dynamic>.from(response.data as Map);
@@ -530,6 +580,51 @@ class TorosRepository {
       },
     );
     return WorkOrderItem.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// Kalem fiyat/adet/satır indirimi düzenleme (yalnız bu iş emri; katalog değişmez).
+  Future<WorkOrder> updateWorkOrderItem(
+    int workOrderId,
+    int itemId, {
+    String? description,
+    double? quantity,
+    double? unitPrice,
+    String? discountMode,
+    double? discountValue,
+    bool allowBelowCost = false,
+  }) async {
+    final response = await dioClient.put(
+      TorosApiRoutes.workOrderRemoveItem(workOrderId, itemId),
+      data: {
+        'description': ?_nonEmpty(description),
+        'quantity': ?quantity,
+        'unit_price': ?unitPrice,
+        'discount_mode': ?discountMode,
+        'discount_value': ?discountValue,
+        if (allowBelowCost) 'allow_below_cost': true,
+      },
+    );
+    return WorkOrder.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  /// 3 modlu genel indirim / anlaşılan son tutar (PERCENT, AMOUNT, FINAL_TOTAL).
+  Future<WorkOrder> updateWorkOrderPricing(
+    int workOrderId, {
+    required String mode,
+    required double value,
+    String? note,
+    bool allowBelowCost = false,
+  }) async {
+    final response = await dioClient.put(
+      '/api/toros/work-orders/$workOrderId/pricing',
+      data: {
+        'mode': mode,
+        'value': value,
+        'note': ?_nonEmpty(note),
+        if (allowBelowCost) 'allow_below_cost': true,
+      },
+    );
+    return WorkOrder.fromJson(response.data as Map<String, dynamic>);
   }
 
   Future<void> removeWorkOrderItem(int workOrderId, int itemId) async {

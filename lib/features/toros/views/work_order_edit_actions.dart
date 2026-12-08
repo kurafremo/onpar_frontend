@@ -10,9 +10,13 @@ import '../../../core/widgets/erp_date_picker.dart';
 import '../../executive/providers/executive_provider.dart';
 import '../../spare_parts/providers/spare_part_provider.dart';
 import '../../../core/utils/turkish_text.dart';
+import '../../../core/utils/plate_utils.dart';
+import 'package:dio/dio.dart';
+import '../models/service_customer_model.dart';
 import '../models/vehicle_model.dart';
 import '../models/work_order_model.dart';
 import '../providers/toros_provider.dart';
+import 'work_order_detail_page.dart';
 
 /// Toros iş emri / servis geçmişi kaydı için ortak "Düzenle" ve "Sil" akışları.
 /// İş emri detay sayfası ve araç servis geçmişi listesi aynı akışı kullanır.
@@ -74,39 +78,17 @@ class WorkOrderEditActions {
     return false;
   }
 
-  /// Onaylı silme. Silindiyse `true` (çağıran sayfa kapanabilir).
+  /// Onaylı silme (arşive taşıma). Silindiyse `true` (çağıran sayfa kapanabilir).
+  ///
+  /// Tahsilatı/açık hesabı olan kayıtta Patron'a "Tahsilatı da Ters Kayıtla İptal Et ve Sil"
+  /// seçeneği sunulur: kasa ve cari hareketleri ters kayıtla geri alınır, parçalar stoğa döner.
   static Future<bool> delete(
     BuildContext context,
     WidgetRef ref,
     WorkOrder order,
   ) async {
     final currency = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
-    if (!canDelete(order)) {
-      await showDialog<void>(
-        context: context,
-        builder: (dCtx) => AlertDialog(
-          icon: const Icon(
-            Icons.lock_outline_rounded,
-            color: AppColors.warningAmber,
-          ),
-          title: const Text('Bu kayıt silinemez'),
-          content: Text(
-            'İş Emri #${order.orderNumber} için ${currency.format(order.paidAmount)} tahsilat '
-            '${order.paymentStatus == 'ON_ACCOUNT' ? 've açık hesap (cari) ' : ''}hareketi var.\n\n'
-            'Kasa ve cari bakiyelerinin çift/eksik kayda düşmemesi için tahsilatlı servis kayıtları silinmez. '
-            'Kaydı "Düzenle" ile düzeltebilir ya da iade/iptal işlemi yapabilirsiniz.',
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(dCtx),
-              child: const Text('Anladım'),
-            ),
-          ],
-        ),
-      );
-      return false;
-    }
-
+    final hasMoney = !canDelete(order);
     final deductedParts = order.items
         .where((i) => i.itemType == 'PART' && i.stockDeducted)
         .toList();
@@ -118,9 +100,9 @@ class WorkOrderEditActions {
           color: AppColors.dangerRed,
           size: 32,
         ),
-        title: const Text('İş Emrini Kalıcı Sil'),
+        title: const Text('İş Emrini Sil (Arşive Taşı)'),
         content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 440),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,9 +125,26 @@ class WorkOrderEditActions {
                   ),
                 ),
               ],
+              if (hasMoney) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningAmber.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Bu iş emrinde ${currency.format(order.paidAmount)} tahsilat'
+                    '${order.paymentStatus == 'ON_ACCOUNT' ? ' ve açık hesap (cari) borcu' : ''} var.\n'
+                    'Silmek için tahsilat kasadan ters kayıtla iade edilir, cari borç geri alınır '
+                    've işlem denetim kaydına (Audit Log) yazılır.',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               const Text(
-                'Bu işlem geri alınamaz. Kayıt servis geçmişinden kaldırılır; işlem denetim kaydına yazılır.',
+                'Kayıt servis geçmişinden kaldırılır ve "Silinenler / Arşiv" ekranından geri yüklenebilir.',
                 style: TextStyle(color: AppColors.dangerRed),
               ),
             ],
@@ -156,13 +155,16 @@ class WorkOrderEditActions {
             onPressed: () => Navigator.pop(dCtx, false),
             child: const Text('Vazgeç'),
           ),
-          FilledButton(
+          FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.dangerRed,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.pop(dCtx, true),
-            child: const Text('Evet, Sil'),
+            icon: Icon(hasMoney ? Icons.undo_rounded : Icons.delete_outline, size: 18),
+            label: Text(
+              hasMoney ? 'Tahsilatı da Ters Kayıtla İptal Et ve Sil' : 'Evet, Sil',
+            ),
           ),
         ],
       ),
@@ -172,16 +174,19 @@ class WorkOrderEditActions {
     try {
       final res = await ref
           .read(torosRepositoryProvider)
-          .deleteWorkOrder(order.id);
+          .deleteWorkOrder(order.id, reversePayments: hasMoney);
       _refreshAll(ref, order.id);
       ref.invalidate(sparePartsProvider);
+      ref.invalidate(serviceCustomersProvider);
       if (context.mounted) {
         final restored = (res['restored_stock_units'] as num?)?.toInt() ?? 0;
         AppSnackBar.showSuccess(
           context,
-          restored > 0
-              ? 'İş Emri #${order.orderNumber} silindi, $restored adet parça stoğa iade edildi.'
-              : 'İş Emri #${order.orderNumber} silindi.',
+          [
+            'İş Emri #${order.orderNumber} arşive taşındı.',
+            if (restored > 0) '$restored adet parça stoğa iade edildi.',
+            if (hasMoney) 'Tahsilat ve cari hareketleri ters kayıtla iptal edildi.',
+          ].join(' '),
         );
       }
       return true;
@@ -194,6 +199,120 @@ class WorkOrderEditActions {
       }
       return false;
     }
+  }
+}
+
+/// Toros servis müşterisi seçici (iş emri müşteri değişimi ve araç sahip devri için).
+/// Dönüş: seçilen müşteri veya `null` (vazgeç). [allowNone] ise "Sahipsiz" seçeneği `id = -1` döner.
+Future<ServiceCustomer?> pickServiceCustomer(
+  BuildContext context,
+  WidgetRef ref, {
+  String title = 'Müşteri Seç',
+}) {
+  return showDialog<ServiceCustomer>(
+    context: context,
+    builder: (_) => _ServiceCustomerPickerDialog(title: title),
+  );
+}
+
+class _ServiceCustomerPickerDialog extends ConsumerStatefulWidget {
+  final String title;
+  const _ServiceCustomerPickerDialog({required this.title});
+
+  @override
+  ConsumerState<_ServiceCustomerPickerDialog> createState() =>
+      _ServiceCustomerPickerDialogState();
+}
+
+class _ServiceCustomerPickerDialogState
+    extends ConsumerState<_ServiceCustomerPickerDialog> {
+  final _search = TextEditingController();
+  List<ServiceCustomer> _rows = const [];
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await ref
+          .read(torosRepositoryProvider)
+          .getServiceCustomers(query: _search.text.trim());
+      if (mounted) setState(() => _rows = rows);
+    } catch (e) {
+      if (mounted) setState(() => _error = DioErrorHandler.getErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 440,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              controller: _search,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Ad, telefon veya firma ara…',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onSubmitted: (_) => _load(),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                      ? Center(child: Text(_error!))
+                      : _rows.isEmpty
+                          ? const Center(child: Text('Müşteri bulunamadı.'))
+                          : ListView.separated(
+                              itemCount: _rows.length,
+                              separatorBuilder: (_, _) => const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final c = _rows[i];
+                                return ListTile(
+                                  dense: true,
+                                  leading: const Icon(Icons.person_outline),
+                                  title: Text(c.fullName),
+                                  subtitle: Text(c.phone ?? '-'),
+                                  onTap: () => Navigator.of(context).pop(c),
+                                );
+                              },
+                            ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Vazgeç'),
+        ),
+      ],
+    );
   }
 }
 
@@ -217,6 +336,9 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
   late final TextEditingController _deliveredPhone;
   late final TextEditingController _guestName;
   late final TextEditingController _guestPhone;
+  late final TextEditingController _nextServiceKm;
+  ServiceCustomer? _newCustomer;
+  bool _clearCustomer = false;
   late bool _urgent;
   DateTime? _estimatedDelivery;
   DateTime? _createdAt;
@@ -235,6 +357,9 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
     _deliveredPhone = TextEditingController(text: o.deliveredByPhone ?? '');
     _guestName = TextEditingController(text: o.guestCustomerName ?? '');
     _guestPhone = TextEditingController(text: o.guestCustomerPhone ?? '');
+    _nextServiceKm = TextEditingController(
+      text: o.nextServiceKm?.toString() ?? '',
+    );
     _urgent = o.isUrgent;
     _estimatedDelivery = o.estimatedDeliveryDate?.toLocal();
     _createdAt = o.createdAt?.toLocal();
@@ -251,6 +376,7 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
       _deliveredPhone,
       _guestName,
       _guestPhone,
+      _nextServiceKm,
     ]) {
       c.dispose();
     }
@@ -271,6 +397,8 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
       AppSnackBar.showWarning(context, 'Kilometre yalnız rakam olmalıdır.');
       return;
     }
+    final nextKmText = _nextServiceKm.text.trim();
+    final nextKm = nextKmText.isEmpty ? null : int.tryParse(nextKmText);
     final origEst = o.estimatedDeliveryDate?.toLocal();
     final origCreated = o.createdAt?.toLocal();
     setState(() => _saving = true);
@@ -302,6 +430,9 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
             createdAt: widget.isAdmin && _createdAt != origCreated
                 ? _createdAt
                 : null,
+            nextServiceKm: nextKm != o.nextServiceKm ? nextKm : null,
+            serviceCustomerId: widget.isAdmin ? _newCustomer?.id : null,
+            clearCustomer: widget.isAdmin && _clearCustomer,
           );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -411,6 +542,32 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
+                      child: TextField(
+                        controller: _nextServiceKm,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: _dec(
+                          'Sonraki Bakım KM',
+                          Icons.event_repeat_outlined,
+                        ).copyWith(
+                          helperText: 'Boşsa: giriş KM + 10.000',
+                          suffixIcon: IconButton(
+                            tooltip: 'Giriş KM + 10.000',
+                            icon: const Icon(Icons.auto_fix_high, size: 16),
+                            onPressed: () {
+                              final km = int.tryParse(_mileage.text.trim());
+                              if (km != null) {
+                                _nextServiceKm.text = '${km + 10000}';
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: SwitchListTile.adaptive(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
@@ -511,6 +668,48 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
                 ),
                 if (widget.isAdmin) ...[
                   const SizedBox(height: 12),
+                  _label('Müşteri (Patron düzeltmesi • açık hesap borcu yeni müşteriye taşınır)'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _clearCustomer
+                              ? 'Müşterisiz (misafir) yapılacak'
+                              : (_newCustomer?.fullName ??
+                                  o.customerName ??
+                                  'Müşteri yok'),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: const Text('Değiştir'),
+                        onPressed: () async {
+                          final picked = await pickServiceCustomer(
+                            context,
+                            ref,
+                            title: 'İş Emri Müşterisini Değiştir',
+                          );
+                          if (picked != null && mounted) {
+                            setState(() {
+                              _newCustomer = picked;
+                              _clearCustomer = false;
+                            });
+                          }
+                        },
+                      ),
+                      if (o.serviceCustomerId != null)
+                        IconButton(
+                          tooltip: 'Müşteriyi kaldır',
+                          icon: const Icon(Icons.person_off_outlined, size: 18),
+                          onPressed: () => setState(() {
+                            _clearCustomer = true;
+                            _newCustomer = null;
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   _label('Servis Giriş Tarihi (Yönetici düzeltmesi)'),
                   Align(
                     alignment: Alignment.centerLeft,
@@ -564,9 +763,100 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
 }
 
 /// Kayıtlı Toros aracının bilgilerini düzenleme (marka/model Türkçe başlık biçimine getirilir,
-/// "renault master ııı" -> "Renault Master III"). Plaka değiştirilmez (geçmiş kayıtlar plakaya bağlı).
+/// "renault master ııı" -> "Renault Master III"). Patron plakayı düzeltebilir (geçmiş iş emirleri
+/// yeni plakaya taşınır) ve sahip devri yapabilir.
 class VehicleEditActions {
   VehicleEditActions._();
+
+  /// Aracı arşivler (Patron). Açık iş emri varsa uyarır ve o iş emrine yönlendirir.
+  static Future<bool> delete(
+    BuildContext context,
+    WidgetRef ref,
+    Vehicle vehicle,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        icon: const Icon(Icons.no_crash_outlined, color: AppColors.dangerRed, size: 32),
+        title: Text('Araç / Plaka Sil • ${PlateUtils.display(vehicle.plateNumber)}'),
+        content: const Text(
+          'Araç kaydı arşive taşınır; servis geçmişi korunur. '
+          '"Silinenler / Arşiv" ekranından geri yüklenebilir.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.dangerRed,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Arşive Taşı'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return false;
+    try {
+      await ref.read(torosRepositoryProvider).deleteVehicle(vehicle.id);
+      ref.invalidate(torosVehiclesProvider);
+      ref.invalidate(torosVehicleDetailProvider);
+      ref.invalidate(torosVehicleHistoryByPlateProvider);
+      if (context.mounted) {
+        AppSnackBar.showSuccess(
+          context,
+          '${PlateUtils.display(vehicle.plateNumber)} arşive taşındı.',
+        );
+      }
+      return true;
+    } on DioException catch (e) {
+      final detail = e.response?.data is Map ? e.response?.data['detail'] : null;
+      if (e.response?.statusCode == 409 && detail is Map && context.mounted) {
+        final woId = (detail['work_order_id'] as num?)?.toInt();
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            icon: const Icon(Icons.warning_amber_rounded, color: AppColors.warningAmber, size: 32),
+            title: const Text('Açık İş Emri Var'),
+            content: Text(
+              detail['message']?.toString() ??
+                  'Bu araçta açık iş emri (#${detail['order_number'] ?? '-'}) var. Önce iş emrini kapatın veya silin.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx, false),
+                child: const Text('Kapat'),
+              ),
+              if (woId != null)
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(dCtx, true),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: Text('İş Emrine Git (#${detail['order_number'] ?? woId})'),
+                ),
+            ],
+          ),
+        );
+        if (go == true && woId != null && context.mounted) {
+          await Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => WorkOrderDetailPage(workOrderId: woId)),
+          );
+        }
+        return false;
+      }
+      if (context.mounted) {
+        AppSnackBar.showError(context, 'Araç silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+      return false;
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackBar.showError(context, 'Araç silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+      return false;
+    }
+  }
 
   static Future<bool> edit(
     BuildContext context,
@@ -608,6 +898,9 @@ class _VehicleEditDialogState extends ConsumerState<_VehicleEditDialog> {
   late final TextEditingController _color;
   late final TextEditingController _km;
   late final TextEditingController _notes;
+  late final TextEditingController _plate;
+  ServiceCustomer? _newOwner;
+  bool _unlinkOwner = false;
   bool _saving = false;
 
   Vehicle get v => widget.vehicle;
@@ -627,6 +920,7 @@ class _VehicleEditDialogState extends ConsumerState<_VehicleEditDialog> {
     _color = TextEditingController(text: v.color ?? '');
     _km = TextEditingController(text: v.mileage > 0 ? '${v.mileage}' : '');
     _notes = TextEditingController(text: v.notes ?? '');
+    _plate = TextEditingController(text: PlateUtils.display(v.plateNumber));
   }
 
   @override
@@ -640,6 +934,7 @@ class _VehicleEditDialogState extends ConsumerState<_VehicleEditDialog> {
       _color,
       _km,
       _notes,
+      _plate,
     ]) {
       c.dispose();
     }
@@ -656,12 +951,25 @@ class _VehicleEditDialogState extends ConsumerState<_VehicleEditDialog> {
       AppSnackBar.showWarning(context, 'Model yılı geçersiz.');
       return;
     }
+    final newPlate = PlateUtils.normalize(_plate.text);
+    final plateChanged =
+        newPlate.isNotEmpty && newPlate != PlateUtils.normalize(v.plateNumber);
+    if (plateChanged && !PlateUtils.isValidTurkishPlate(newPlate)) {
+      AppSnackBar.showWarning(context, 'Plaka formatı geçersiz (örn. 34 ABC 123).');
+      return;
+    }
     setState(() => _saving = true);
     try {
       await ref
           .read(torosRepositoryProvider)
           .updateVehicle(
             v.id,
+            plate: plateChanged ? newPlate : null,
+            serviceCustomerId: _newOwner?.id,
+            unlinkCustomer: _unlinkOwner,
+            transferNote: _newOwner != null || _unlinkOwner
+                ? 'Sahip devri: ${v.serviceCustomerName ?? '-'} → ${_newOwner?.fullName ?? 'Sahipsiz'}'
+                : null,
             brand: _brand.text.trim().isEmpty
                 ? null
                 : TurkishText.vehicleTitle(_brand.text),
@@ -710,6 +1018,54 @@ class _VehicleEditDialogState extends ConsumerState<_VehicleEditDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              TextField(
+                controller: _plate,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: const [PlateTextInputFormatter()],
+                decoration: _dec('Plaka (büyük harf, örn. 34 ABC 123)'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(Icons.person_outline, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _unlinkOwner
+                          ? 'Sahip: (kaldırılacak)'
+                          : 'Sahip: ${_newOwner?.fullName ?? v.serviceCustomerName ?? 'Yok'}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    label: const Text('Sahip Devri'),
+                    onPressed: () async {
+                      final picked = await pickServiceCustomer(
+                        context,
+                        ref,
+                        title: 'Yeni Araç Sahibi',
+                      );
+                      if (picked != null && mounted) {
+                        setState(() {
+                          _newOwner = picked;
+                          _unlinkOwner = false;
+                        });
+                      }
+                    },
+                  ),
+                  if (v.serviceCustomerId != null)
+                    IconButton(
+                      tooltip: 'Sahibi kaldır',
+                      icon: const Icon(Icons.person_off_outlined, size: 18),
+                      onPressed: () => setState(() {
+                        _unlinkOwner = true;
+                        _newOwner = null;
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
               row(
                 TextField(controller: _brand, decoration: _dec('Marka')),
                 TextField(controller: _model, decoration: _dec('Model')),

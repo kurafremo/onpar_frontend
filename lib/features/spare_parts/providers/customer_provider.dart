@@ -25,10 +25,22 @@ class CustomerNotifier extends AsyncNotifier<List<Customer>> {
     }
   }
 
-  Future<void> addTransaction(int customerId, double amount, String description, {String type = 'TAHSILAT'}) async {
+  Future<void> addTransaction(
+    int customerId,
+    double amount,
+    String description, {
+    String type = 'TAHSILAT',
+    double? discountAmount,
+  }) async {
     try {
       final repo = ref.read(customerRepositoryProvider);
-      await repo.addCustomerTransaction(customerId, amount, description, type);
+      await repo.addCustomerTransaction(
+        customerId,
+        amount,
+        description,
+        type,
+        discountAmount: discountAmount,
+      );
       ref.invalidateSelf(); // Ana müşteri listesini (bakiyeleri) yeniler
       ref.invalidate(customerHistoryProvider(customerId)); // Varsa açık olan ekstreyi yeniler
     } catch (e) {

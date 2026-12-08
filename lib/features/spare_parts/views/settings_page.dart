@@ -22,6 +22,7 @@ import '../../../core/widgets/erp_ui.dart';
 import '../providers/auth_provider.dart';
 import '../providers/spare_part_provider.dart';
 import 'audit_logs_page.dart';
+import 'archive_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -804,6 +805,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     },
                   ),
                 ),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.restore_from_trash_outlined,
+                      color: AppColors.dangerRed,
+                      size: 20,
+                    ),
+                    title: const Text(
+                      'Silinenler / Arşiv',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Silinen ürün, cari, araç ve iş emirlerini tek tıkla geri yükle',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const ArchivePage(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const DiscountPolicyCard(),
                 const SizedBox(height: 20),
 
                 _buildSectionHeader(context, 'VERİTABANI VE BAKIM İŞLEMLERİ'),

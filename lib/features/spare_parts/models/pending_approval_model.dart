@@ -13,6 +13,16 @@ class PendingPriceApproval {
   final String? note;
   final DateTime? createdAt;
 
+  /// Çok katmanlı fiyat ajanı kanıtları (eski sunucularda null gelir)
+  final double? minPrice;
+  final double? medianPrice;
+  final double? maxPrice;
+  final int? sourceCount;
+  final List<Map<String, dynamic>> priceSources;
+  final List<String> tiersUsed;
+
+  bool get hasEvidence => (sourceCount ?? 0) > 0 && medianPrice != null;
+
   PendingPriceApproval({
     required this.id,
     required this.sparePartId,
@@ -27,6 +37,12 @@ class PendingPriceApproval {
     required this.status,
     this.note,
     this.createdAt,
+    this.minPrice,
+    this.medianPrice,
+    this.maxPrice,
+    this.sourceCount,
+    this.priceSources = const [],
+    this.tiersUsed = const [],
   });
 
   factory PendingPriceApproval.fromJson(Map<String, dynamic> json) {
@@ -46,7 +62,26 @@ class PendingPriceApproval {
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString())
           : null,
+      minPrice: _toDouble(json['min_price']),
+      medianPrice: _toDouble(json['median_price']),
+      maxPrice: _toDouble(json['max_price']),
+      sourceCount: (json['source_count'] as num?)?.toInt(),
+      priceSources: (json['price_sources'] is List)
+          ? (json['price_sources'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const [],
+      tiersUsed: (json['tiers_used'] is List)
+          ? (json['tiers_used'] as List).map((e) => e.toString()).toList()
+          : const [],
     );
+  }
+
+  static double? _toDouble(Object? v) {
+    if (v == null) return null;
+    if (v is num) return v.toDouble();
+    return double.tryParse(v.toString());
   }
 }
 

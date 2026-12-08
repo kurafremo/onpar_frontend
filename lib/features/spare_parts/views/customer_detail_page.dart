@@ -9,6 +9,8 @@ import '../../../core/services/erp_pdf_helper.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/widgets/erp_ui.dart';
+import '../../../core/widgets/balance_adjust_dialog.dart';
+import '../repositories/erp_admin_repository.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../models/customer_model.dart';
 import '../providers/auth_provider.dart';
@@ -98,6 +100,7 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
     final formKey = GlobalKey<FormState>();
     final amountController = TextEditingController();
     final descController = TextEditingController();
+    final roundingController = TextEditingController();
     String selectedPaymentType = 'Nakit';
     bool isSaving = false;
 
@@ -210,6 +213,28 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
+                        controller: roundingController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: _modalFieldDec(
+                          context,
+                          'İskonto / Yuvarlama (₺) – kasaya girmez, borçtan düşer',
+                          Icons.content_cut_rounded,
+                        ),
+                        validator: (val) {
+                          if (val == null || val.trim().isEmpty) return null;
+                          final parsed = double.tryParse(
+                            val.replaceAll(',', '.').trim(),
+                          );
+                          if (parsed == null || parsed < 0) {
+                            return 'Geçerli bir tutar girin';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
                         controller: descController,
                         decoration: _modalFieldDec(
                           context,
@@ -244,6 +269,11 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
                                     final finalDesc =
                                         "[$selectedPaymentType] ${userDesc.isEmpty ? 'Tahsilat yapıldı' : userDesc}";
 
+                                    final rounding = double.tryParse(
+                                      roundingController.text
+                                          .replaceAll(',', '.')
+                                          .trim(),
+                                    );
                                     await ref
                                         .read(customerProvider.notifier)
                                         .addTransaction(
@@ -251,6 +281,7 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
                                           amount,
                                           finalDesc,
                                           type: 'TAHSILAT',
+                                          discountAmount: rounding,
                                         );
 
                                     if (context.mounted) {
@@ -540,6 +571,32 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
             tooltip: 'Cari Düzenle',
             onPressed: () => _showEditCustomerModal(context),
           ),
+          if (isAdmin)
+            IconButton(
+              icon: const Icon(Icons.balance_rounded),
+              tooltip: 'Cari Bakiye Düzelt (Borç/Alacak Ayarla)',
+              onPressed: () async {
+                final done = await showBalanceAdjustDialog(
+                  context,
+                  customerName: widget.customer.name,
+                  currentBalance: widget.customer.onparBalance,
+                  onSubmit: (nb, note) => ref
+                      .read(erpAdminRepositoryProvider)
+                      .adjustCustomerBalance(
+                        widget.customer.id!,
+                        newBalance: nb,
+                        note: note,
+                      ),
+                );
+                if (done) {
+                  ref.invalidate(customerProvider);
+                  ref.invalidate(customerHistoryProvider(widget.customer.id!));
+                  if (context.mounted) {
+                    AppSnackBar.showSuccess(context, 'Cari bakiye düzeltildi.');
+                  }
+                }
+              },
+            ),
           if (isAdmin)
             IconButton(
               icon: const Icon(

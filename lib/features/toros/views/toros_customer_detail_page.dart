@@ -7,6 +7,7 @@ import '../../../core/network/dio_error_handler.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/widgets/erp_ui.dart';
+import '../../../core/widgets/balance_adjust_dialog.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../../executive/providers/executive_provider.dart';
 import '../../spare_parts/providers/auth_provider.dart';
@@ -54,6 +55,7 @@ class _TorosCustomerDetailPageState
   void _showTransactionModal(ServiceCustomer customer, String txType) {
     final amountController = TextEditingController();
     final descController = TextEditingController();
+    final roundingController = TextEditingController();
     String method = 'Nakit';
     String targetRegister = 'TOROS_KASA';
     bool isSaving = false;
@@ -311,6 +313,17 @@ class _TorosCustomerDetailPageState
                     ),
                     const SizedBox(height: 12),
                   ],
+                  if (isCollection) ...[
+                    TextField(
+                      controller: roundingController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'İskonto / Yuvarlama (₺)',
+                        helperText: 'Kasaya girmez; müşteri borcundan düşülür.',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   TextField(
                     controller: descController,
                     decoration: const InputDecoration(labelText: 'Açıklama'),
@@ -352,6 +365,13 @@ class _TorosCustomerDetailPageState
                                       paymentMethod: method,
                                       targetRegister: targetRegister,
                                       description: descController.text.trim(),
+                                      discountAmount: isCollection
+                                          ? double.tryParse(
+                                              roundingController.text
+                                                  .replaceAll(',', '.')
+                                                  .trim(),
+                                            )
+                                          : null,
                                     );
                                 ref.invalidate(
                                   serviceCustomerDetailProvider(
@@ -616,6 +636,37 @@ class _TorosCustomerDetailPageState
                 : const SizedBox.shrink(),
             orElse: () => const SizedBox.shrink(),
           ),
+          if (canLinkOnPar)
+            detailAsync.maybeWhen(
+              data: (detail) => IconButton(
+                icon: const Icon(Icons.balance_rounded),
+                tooltip: 'Cari Bakiye Düzelt (Borç/Alacak Ayarla)',
+                onPressed: () async {
+                  final done = await showBalanceAdjustDialog(
+                    context,
+                    customerName: detail.customer.fullName,
+                    currentBalance: detail.customer.balance,
+                    onSubmit: (nb, note) => ref
+                        .read(torosRepositoryProvider)
+                        .adjustServiceCustomerBalance(
+                          detail.customer.id,
+                          newBalance: nb,
+                          note: note,
+                        ),
+                  );
+                  if (done) {
+                    ref.invalidate(
+                      serviceCustomerDetailProvider(widget.serviceCustomerId),
+                    );
+                    ref.invalidate(serviceCustomersProvider);
+                    if (context.mounted) {
+                      AppSnackBar.showSuccess(context, 'Cari bakiye düzeltildi.');
+                    }
+                  }
+                },
+              ),
+              orElse: () => const SizedBox.shrink(),
+            ),
           if (canLinkOnPar)
             detailAsync.maybeWhen(
               data: (detail) => IconButton(
