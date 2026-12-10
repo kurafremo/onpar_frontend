@@ -234,6 +234,62 @@ class ErpAdminRepository {
       throw _wrap(e);
     }
   }
+
+  /// Toptancı Excel/CSV fiyat listesi. [preview] true: yalnız eşleşme raporu;
+  /// false: satırlar kaydedilir ve fiyatı farklı ürünler Fiyat Onay Masası'na önerilir.
+  Future<Map<String, dynamic>> importSupplierPriceList({
+    required List<int> bytes,
+    required String filename,
+    String? supplierName,
+    double? discountPercent,
+    String? oemColumn,
+    String? priceColumn,
+    String? brandColumn,
+    bool preview = true,
+  }) async {
+    final form = FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: filename),
+      'preview': preview.toString(),
+      if (supplierName != null && supplierName.isNotEmpty) 'supplier_name': supplierName,
+      if (discountPercent != null && discountPercent > 0) 'discount_percent': discountPercent.toString(),
+      if (oemColumn != null && oemColumn.isNotEmpty) 'oem_column': oemColumn,
+      if (priceColumn != null && priceColumn.isNotEmpty) 'price_column': priceColumn,
+      if (brandColumn != null && brandColumn.isNotEmpty) 'brand_column': brandColumn,
+    });
+    try {
+      final res = await dioClient.post(
+        '/api/pricing/import-supplier-list',
+        data: form,
+        options: Options(
+          receiveTimeout: const Duration(seconds: 120),
+          sendTimeout: const Duration(seconds: 120),
+        ),
+      );
+      return Map<String, dynamic>.from(res.data as Map);
+    } on DioException catch (e) {
+      throw _wrap(e);
+    }
+  }
+
+  /// "Parçayı Düzenle (OEM Ekle)" için parçayı kimliğiyle bulur (arama + id eşleşmesi).
+  Future<Map<String, dynamic>?> findSparePartJson(int id, {String? hint}) async {
+    try {
+      final res = await dioClient.get(
+        '/api/spare-parts/',
+        queryParameters: {
+          if (hint != null && hint.trim().isNotEmpty) 'search': hint.trim(),
+          'limit': 500,
+        },
+      );
+      final list = res.data is List ? res.data as List : const [];
+      for (final e in list) {
+        if (e is Map && '${e['id']}' == '$id') return Map<String, dynamic>.from(e);
+      }
+      return null;
+    } on DioException catch (e) {
+      throw _wrap(e);
+    }
+  }
 }
 
 final erpAdminRepositoryProvider = Provider<ErpAdminRepository>((ref) => ErpAdminRepository());

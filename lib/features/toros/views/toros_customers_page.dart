@@ -7,8 +7,10 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/customer_quick_actions.dart';
 import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
+import '../../spare_parts/providers/auth_provider.dart';
 import '../models/service_customer_model.dart';
 import '../providers/toros_provider.dart';
 import 'toros_customer_detail_page.dart';
@@ -261,6 +263,7 @@ class _TorosCustomersPageState extends ConsumerState<TorosCustomersPage> {
 
   @override
   Widget build(BuildContext context) {
+    _isPatron = ref.watch(authStateProvider)?.isAdmin ?? false;
     final filter = ref.watch(serviceCustomerFilterProvider);
     final customersAsync = ref.watch(serviceCustomersProvider);
     final isWide = MediaQuery.sizeOf(context).width >= 860;
@@ -497,24 +500,30 @@ class _TorosCustomersPageState extends ConsumerState<TorosCustomersPage> {
                               TorosCustomerDetailPage(serviceCustomerId: c.id),
                         ),
                       ),
-                      columns: const [
-                        ErpTableColumn(
+                      columns: [
+                        const ErpTableColumn(
                           label: 'Müşteri / Firma Ünvanı',
                           flex: 3,
                         ),
-                        ErpTableColumn(label: 'Tip', fixedWidth: 108),
-                        ErpTableColumn(label: 'Telefon', fixedWidth: 138),
-                        ErpTableColumn(label: 'Kayıtlı Plakalar', flex: 3),
-                        ErpTableColumn(
+                        const ErpTableColumn(label: 'Tip', fixedWidth: 108),
+                        const ErpTableColumn(label: 'Telefon', fixedWidth: 138),
+                        const ErpTableColumn(label: 'Kayıtlı Plakalar', flex: 3),
+                        const ErpTableColumn(
                           label: 'Araç / Servis',
                           fixedWidth: 112,
                           alignment: Alignment.centerRight,
                         ),
-                        ErpTableColumn(
+                        const ErpTableColumn(
                           label: 'Servis Bakiyesi (₺)',
                           fixedWidth: 146,
                           alignment: Alignment.centerRight,
                         ),
+                        if (_isPatron)
+                          const ErpTableColumn(
+                            label: 'İşlem',
+                            fixedWidth: 92,
+                            alignment: Alignment.centerRight,
+                          ),
                       ],
                       rowBuilder: (ctx, c, _) {
                         final hasDebt = c.balance > 0.01;
@@ -608,6 +617,7 @@ class _TorosCustomersPageState extends ConsumerState<TorosCustomersPage> {
                                   : AppColors.successGreen,
                             ),
                           ),
+                          if (_isPatron) _rowActions(c),
                         ];
                       },
                     ),
@@ -716,6 +726,89 @@ class _TorosCustomersPageState extends ConsumerState<TorosCustomersPage> {
     );
   }
 
+  /// build() içinde ref.watch ile güncellenir (tembel ListView öğelerinde watch kullanılmaz).
+  bool _isPatron = false;
+
+  /// Patron: satır sonu hızlı Düzenle / Sil (arşivle).
+  Widget _rowActions(ServiceCustomer c) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Düzenle',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.accentBlue),
+          onPressed: () => _quickEdit(c),
+        ),
+        IconButton(
+          tooltip: 'Sil (Arşivle)',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.dangerRed),
+          onPressed: () => _quickDelete(c),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _quickEdit(ServiceCustomer c) async {
+    final saved = await showCustomerQuickEditDialog(
+      context,
+      title: 'Servis Müşterisi Düzenle',
+      showNotes: true,
+      initial: CustomerQuickFormValues(
+        name: c.fullName,
+        phone: c.phone,
+        companyName: c.companyName,
+        taxNumber: c.taxNumber,
+        taxOffice: c.taxOffice,
+        address: c.address,
+        notes: c.notes,
+      ),
+      onSave: (v) async {
+        try {
+          await ref.read(torosRepositoryProvider).updateServiceCustomer(
+                c.id,
+                fullName: v.name,
+                phone: v.phone ?? '',
+                companyName: v.companyName ?? '',
+                taxNumber: v.taxNumber ?? '',
+                taxOffice: v.taxOffice ?? '',
+                address: v.address ?? '',
+                notes: v.notes ?? '',
+              );
+        } catch (e) {
+          throw Exception(DioErrorHandler.getErrorMessage(e));
+        }
+      },
+    );
+    if (!saved) return;
+    ref.invalidate(serviceCustomersProvider);
+    ref.invalidate(serviceCustomerDetailProvider(c.id));
+    if (mounted) AppSnackBar.showSuccess(context, 'Müşteri güncellendi.');
+  }
+
+  Future<void> _quickDelete(ServiceCustomer c) async {
+    final hasBalance = c.balance.abs() >= 0.005;
+    final ok = await confirmCustomerQuickDelete(
+      context,
+      name: c.fullName,
+      blockedReason: hasBalance
+          ? '${_currencyFormat.format(c.balance)} açık cari bakiyesi var. Önce tahsilat/mahsup ile bakiyeyi kapatın.'
+          : null,
+      body: 'Servis geçmişi ve araç kayıtları korunur, müşteri listelerde görünmez.',
+    );
+    if (!ok || !mounted) return;
+    try {
+      await ref.read(torosRepositoryProvider).deleteServiceCustomer(c.id);
+      ref.invalidate(serviceCustomersProvider);
+      if (mounted) AppSnackBar.showSuccess(context, '"${c.fullName}" arşivlendi.');
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(context, 'Müşteri silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+    }
+  }
+
   Widget _buildCustomerCard(BuildContext context, ServiceCustomer c) {
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -769,6 +862,7 @@ class _TorosCustomersPageState extends ConsumerState<TorosCustomersPage> {
                           : AppColors.successGreen,
                     ),
                   ),
+                  if (_isPatron) _rowActions(c),
                 ],
               ),
               if (c.plates.isNotEmpty) ...[

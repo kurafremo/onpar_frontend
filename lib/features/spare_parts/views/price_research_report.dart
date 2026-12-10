@@ -7,7 +7,9 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../models/pending_approval_model.dart';
+import '../models/spare_part_model.dart';
 import '../repositories/erp_admin_repository.dart';
+import 'edit_part_page.dart';
 
 final _tl = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
 
@@ -24,8 +26,55 @@ String _tierLabel(String t) => switch (t) {
       'DDGS' => 'DuckDuckGo',
       'SEARX_SERPER' => 'Ek arama',
       'MULTI_TIER' => 'Çok katmanlı ajan',
+      'SITE_JSONLD' || 'VERIFIED_JSONLD' => 'Doğrulanmış site (JSON-LD)',
+      'DDGS_JSONLD' => 'DuckDuckGo + JSON-LD',
+      'OPTIONAL_JSONLD' => 'Ek arama + JSON-LD',
+      'SUPPLIER_LIST' => 'Toptancı listesi',
       _ => t,
     };
+
+/// Eşleşme tipi rengi: Birebir / Muadil / Toptancı / Bulunamadı.
+Color matchTypeColor(String? type) => switch (type) {
+      'EXACT' => AppColors.successGreen,
+      'EQUIVALENT' => AppColors.accentBlue,
+      'SUPPLIER_LIST' => AppColors.energeticOrange,
+      _ => AppColors.warningAmber,
+    };
+
+String matchTypeLabel(String? type, [Object? label]) {
+  final l = (label ?? '').toString();
+  if (l.isNotEmpty) return l;
+  return switch (type) {
+    'EXACT' => 'Birebir Eşleşme',
+    'EQUIVALENT' => 'Muadil Referans',
+    'SUPPLIER_LIST' => 'Toptancı Listesi',
+    _ => 'Bulunamadı',
+  };
+}
+
+/// Bulunamayan ürün için tek tıkla "Parçayı Düzenle (OEM Ekle)".
+Future<void> openEditPartForOem(
+  BuildContext context,
+  WidgetRef ref, {
+  required int partId,
+  String? hint,
+}) async {
+  try {
+    final json = await ref.read(erpAdminRepositoryProvider).findSparePartJson(partId, hint: hint);
+    if (!context.mounted) return;
+    if (json == null) {
+      AppSnackBar.showWarning(context, 'Parça bulunamadı (silinmiş olabilir).');
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => EditPartPage(part: SparePart.fromJson(json))),
+    );
+  } catch (e) {
+    if (context.mounted) {
+      AppSnackBar.showError(context, 'Parça açılamadı: ${DioErrorHandler.getErrorMessage(e)}');
+    }
+  }
+}
 
 Future<void> _openUrl(BuildContext context, String? url) async {
   final uri = Uri.tryParse(url ?? '');
@@ -175,8 +224,9 @@ Future<void> showManualPriceResearch(BuildContext context, WidgetRef ref) async 
             ),
             const SizedBox(height: 8),
             const Text(
-              'Yerli siteler → Google (Gemini) arama → DuckDuckGo sırasıyla taranır; '
-              'kaynaksız fiyat kabul edilmez. Fiyat güncellenmez, yalnız rapor gösterilir.',
+              'Sorgu merdiveni: Marka+OEM → Marka+Üretici Kodu → OEM+Parça Tipi. '
+              'Google (Gemini) resmi arama + robots.txt izinli sitelerde doğrulama; '
+              'ilanları LLM Hakem eler. Fiyat güncellenmez, yalnız rapor gösterilir.',
               style: TextStyle(fontSize: 11.5),
             ),
           ],
@@ -265,7 +315,18 @@ Future<void> runLivePriceResearch(
                 .map((e) => e.toString())
                 .toList();
             final change = _d(r['change_percent_vs_buy']);
+            final ladder = (r['ladder'] is List ? r['ladder'] as List : const [])
+                .whereType<Map>()
+                .map((e) => 'Basamak ${e['step']}: ${e['label']} — "${e['query'] ?? ''}" '
+                    '(${e['candidates'] ?? 0} ilan${e['exact'] != null ? ', ${e['exact']} birebir' : ''})')
+                .toList();
+            final judge = r['judge_summary'] is Map ? r['judge_summary'] as Map : const {};
+            final supplier = r['supplier_reference'] is Map ? r['supplier_reference'] as Map : null;
+            final equiv = r['equivalent_reference'] is Map ? r['equivalent_reference'] as Map : null;
             return _ResearchBody(
+              matchType: r['match_type']?.toString(),
+              matchLabel: r['match_label']?.toString(),
+              reason: r['reason']?.toString(),
               oemCode: (r['oem_code'] ?? oemCode)?.toString(),
               minPrice: _d(r['min']),
               medianPrice: _d(r['median']),
@@ -283,6 +344,13 @@ Future<void> runLivePriceResearch(
                   'Toplanan teklif: ${r['raw_offer_count']}  •  Elenen: ${r['rejected_offer_count'] ?? 0}'
                       '${r['duration_seconds'] != null ? '  •  ${r['duration_seconds']} sn' : ''}'
                       '${r['cached'] == true ? '  •  önbellek' : ''}',
+                if (judge.isNotEmpty)
+                  'Hakem (${r['judge_mode'] ?? '-'}): birebir ${judge['EXACT_MATCH'] ?? 0} • muadil ${judge['EQUIVALENT_OEM'] ?? 0}'
+                      ' • set/koli ${judge['BUNDLE_OR_SET'] ?? 0} • uyumsuz ${judge['MISMATCH'] ?? 0}',
+                if (equiv != null && equiv['median'] != null) 'Muadil referans medyanı: ${_money(equiv['median'])}',
+                if (supplier != null)
+                  'Toptancı listesi (${supplier['supplier_name'] ?? '-'}): ${_money(supplier['buy_price'])}',
+                ...ladder,
               ],
               warnings: warnings,
             );
@@ -290,14 +358,126 @@ Future<void> runLivePriceResearch(
         ),
       ),
       actions: [
+        if (sparePartId != null && sparePartId > 0)
+          TextButton.icon(
+            icon: const Icon(Icons.edit_note_rounded, size: 18),
+            label: const Text('Parçayı Düzenle (OEM Ekle)'),
+            onPressed: () {
+              Navigator.pop(dCtx);
+              openEditPartForOem(context, ref, partId: sparePartId, hint: partName ?? title);
+            },
+          ),
         FilledButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Kapat')),
       ],
     ),
   );
 }
 
+/// Toplu tarama "Neden bulunamadı?" raporu.
+Future<void> showScanReportDialog(
+  BuildContext context,
+  WidgetRef ref,
+  List<Map<String, dynamic>> report,
+) {
+  final counts = <String, int>{};
+  for (final r in report) {
+    final t = (r['match_type'] ?? 'NOT_FOUND').toString();
+    counts[t] = (counts[t] ?? 0) + 1;
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (dCtx) => AlertDialog(
+      title: Text('Tarama Raporu • ${report.length} ürün'),
+      content: SizedBox(
+        width: 720,
+        height: 520,
+        child: report.isEmpty
+            ? const Center(child: Text('Henüz tarama raporu yok. Ajanı çalıştırın.'))
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final t in const ['EXACT', 'EQUIVALENT', 'SUPPLIER_LIST', 'NOT_FOUND'])
+                        if ((counts[t] ?? 0) > 0)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: matchTypeColor(t).withValues(alpha: 0.12),
+                            side: BorderSide(color: matchTypeColor(t).withValues(alpha: 0.4)),
+                            label: Text('${matchTypeLabel(t)}: ${counts[t]}'),
+                          ),
+                    ],
+                  ),
+                  const Divider(height: 16),
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: report.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) => _ScanReportRow(row: report[i], parentContext: context),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Kapat'))],
+    ),
+  );
+}
+
+class _ScanReportRow extends ConsumerWidget {
+  const _ScanReportRow({required this.row, required this.parentContext});
+
+  final Map<String, dynamic> row;
+  final BuildContext parentContext;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final type = (row['match_type'] ?? 'NOT_FOUND').toString();
+    final color = matchTypeColor(type);
+    final notFound = type == 'NOT_FOUND';
+    final price = type == 'SUPPLIER_LIST' ? row['supplier_price'] : row['median'];
+    final partId = row['part_id'] is num ? (row['part_id'] as num).toInt() : int.tryParse('${row['part_id']}');
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(notFound ? Icons.search_off_rounded : Icons.check_circle_outline_rounded, color: color, size: 20),
+      title: Text(
+        '${row['name'] ?? '-'}${(row['oem_code'] ?? '').toString().isNotEmpty ? '  •  ${row['oem_code']}' : ''}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        [
+          matchTypeLabel(type, row['match_label']),
+          if ((row['reason'] ?? '').toString().isNotEmpty) row['reason'].toString(),
+          if (row['equivalent_median'] != null && type == 'EXACT') 'Muadil medyan: ${_money(row['equivalent_median'])}',
+        ].join('  •  '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: notFound ? AppColors.warningAmber : null),
+      ),
+      trailing: notFound && partId != null
+          ? TextButton.icon(
+              icon: const Icon(Icons.edit_note_rounded, size: 18),
+              label: const Text('Parçayı Düzenle (OEM Ekle)'),
+              onPressed: () {
+                Navigator.of(context).pop();
+                openEditPartForOem(parentContext, ref, partId: partId, hint: row['name']?.toString());
+              },
+            )
+          : Text(_money(price), style: TextStyle(fontWeight: FontWeight.w800, color: color)),
+    );
+  }
+}
+
 class _ResearchBody extends StatelessWidget {
   const _ResearchBody({
+    this.matchType,
+    this.matchLabel,
+    this.reason,
     this.oemCode,
     this.minPrice,
     this.medianPrice,
@@ -308,6 +488,9 @@ class _ResearchBody extends StatelessWidget {
     this.warnings = const [],
   });
 
+  final String? matchType;
+  final String? matchLabel;
+  final String? reason;
   final String? oemCode;
   final double? minPrice;
   final double? medianPrice;
@@ -327,11 +510,29 @@ class _ResearchBody extends StatelessWidget {
         children: [
           if (oemCode != null && oemCode!.isNotEmpty)
             Text('OEM: $oemCode', style: const TextStyle(fontFamily: 'Consolas', fontWeight: FontWeight.w700)),
+          if (matchType != null) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: matchTypeColor(matchType).withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: matchTypeColor(matchType).withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                '${matchTypeLabel(matchType, matchLabel)}'
+                '${(reason ?? '').isNotEmpty ? ' — $reason' : ''}',
+                style: TextStyle(fontWeight: FontWeight.w700, color: matchTypeColor(matchType)),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           if (!found)
-            const Text(
-              'Doğrulanabilir fiyat bulunamadı. Kaynaksız tahmin gösterilmez.',
-              style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.warningAmber),
+            Text(
+              (reason ?? '').isNotEmpty
+                  ? 'Doğrulanabilir fiyat yok. Sebep: $reason'
+                  : 'Doğrulanabilir fiyat bulunamadı. Kaynaksız tahmin gösterilmez.',
+              style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.warningAmber),
             )
           else
             Row(

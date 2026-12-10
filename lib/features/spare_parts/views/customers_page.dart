@@ -7,12 +7,103 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/csv_export_service.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/snackbar_utils.dart';
+import '../../../core/widgets/customer_quick_actions.dart';
 import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../models/customer_model.dart';
+import '../providers/auth_provider.dart';
 import '../providers/customer_provider.dart';
 import 'customer_detail_page.dart';
+
+/// Patron: liste satırı sonundaki hızlı Düzenle / Sil aksiyonları.
+class _CustomerRowActions extends ConsumerWidget {
+  const _CustomerRowActions({required this.customer});
+
+  final Customer customer;
+
+  Future<void> _edit(BuildContext context, WidgetRef ref) async {
+    final c = customer;
+    final saved = await showCustomerQuickEditDialog(
+      context,
+      title: 'Cari Düzenle',
+      initial: CustomerQuickFormValues(
+        name: c.name,
+        phone: c.phone,
+        companyName: c.companyName,
+        taxNumber: c.taxNumber,
+        taxOffice: c.taxOffice,
+        address: c.address,
+      ),
+      onSave: (v) async {
+        try {
+          await ref.read(customerProvider.notifier).updateCustomer(
+                c.id!,
+                Customer(
+                  id: c.id,
+                  name: v.name,
+                  companyName: v.companyName ?? '',
+                  phone: v.phone ?? '',
+                  taxNumber: v.taxNumber ?? '',
+                  taxOffice: v.taxOffice ?? '',
+                  address: v.address ?? '',
+                  balance: c.balance,
+                  notes: c.notes,
+                ),
+              );
+        } catch (e) {
+          throw Exception(DioErrorHandler.getErrorMessage(e));
+        }
+      },
+    );
+    if (saved && context.mounted) AppSnackBar.showSuccess(context, 'Cari güncellendi.');
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final c = customer;
+    final hasBalance = c.balance.abs() >= 0.005;
+    final ok = await confirmCustomerQuickDelete(
+      context,
+      name: c.name,
+      blockedReason: hasBalance
+          ? '${NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(c.balance)} açık cari bakiyesi var. '
+              'Önce tahsilat/mahsup ile bakiyeyi kapatın.'
+          : null,
+      body: 'Geçmiş satış verileri bozulmaz ancak bu müşteri artık listede görünmez.',
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await ref.read(customerProvider.notifier).deleteCustomer(c.id!);
+      if (context.mounted) AppSnackBar.showSuccess(context, '"${c.name}" silindi.');
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackBar.showError(context, 'Silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (customer.id == null) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Düzenle',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.accentBlue),
+          onPressed: () => _edit(context, ref),
+        ),
+        IconButton(
+          tooltip: 'Sil',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.dangerRed),
+          onPressed: () => _delete(context, ref),
+        ),
+      ],
+    );
+  }
+}
 
 class CustomersPage extends ConsumerWidget {
   const CustomersPage({super.key});
@@ -206,6 +297,7 @@ class CustomersPage extends ConsumerWidget {
     final searchQuery = ref.watch(customerSearchQueryProvider);
     final currencyFormat = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
     final isWide = MediaQuery.sizeOf(context).width >= 860;
+    final isPatron = ref.watch(authStateProvider)?.isAdmin ?? false;
 
     return Scaffold(
       backgroundColor: AppColors.bg(context),
@@ -339,30 +431,36 @@ class CustomersPage extends ConsumerWidget {
                           builder: (_) => CustomerDetailPage(customer: c),
                         ),
                       ),
-                      columns: const [
-                        ErpTableColumn(label: 'Cari / Usta Adı', flex: 3),
-                        ErpTableColumn(label: 'Firma / Vergi Bilgisi', flex: 3),
-                        ErpTableColumn(label: 'Telefon', fixedWidth: 138),
-                        ErpTableColumn(
+                      columns: [
+                        const ErpTableColumn(label: 'Cari / Usta Adı', flex: 3),
+                        const ErpTableColumn(label: 'Firma / Vergi Bilgisi', flex: 3),
+                        const ErpTableColumn(label: 'Telefon', fixedWidth: 138),
+                        const ErpTableColumn(
                           label: 'OnPar (₺)',
                           fixedWidth: 124,
                           alignment: Alignment.centerRight,
                         ),
-                        ErpTableColumn(
+                        const ErpTableColumn(
                           label: 'Toros (₺)',
                           fixedWidth: 124,
                           alignment: Alignment.centerRight,
                         ),
-                        ErpTableColumn(
+                        const ErpTableColumn(
                           label: 'Toplam Bakiye (₺)',
                           fixedWidth: 146,
                           alignment: Alignment.centerRight,
                         ),
-                        ErpTableColumn(
+                        const ErpTableColumn(
                           label: 'Durum',
                           fixedWidth: 112,
                           alignment: Alignment.centerRight,
                         ),
+                        if (isPatron)
+                          const ErpTableColumn(
+                            label: 'İşlem',
+                            fixedWidth: 92,
+                            alignment: Alignment.centerRight,
+                          ),
                       ],
                       rowBuilder: (ctx, c, _) {
                         final isDebt = c.balance > 0.01;
@@ -433,6 +531,7 @@ class CustomersPage extends ConsumerWidget {
                                 ? AppColors.dangerRed
                                 : AppColors.successGreen,
                           ),
+                          if (isPatron) _CustomerRowActions(customer: c),
                         ];
                       },
                       footer: Row(
@@ -549,6 +648,7 @@ class CustomersPage extends ConsumerWidget {
                                     ),
                                   ],
                                 ),
+                                if (isPatron) _CustomerRowActions(customer: customer),
                               ],
                             ),
                           ),

@@ -409,6 +409,7 @@ class TorosRepository {
     String? vehicleEngineCode,
     String? vehicleFuelType,
     String? vehicleColor,
+    int? nextServiceKm,
   }) async {
     final cleanComplaint = _nonEmpty(complaint);
     final cleanDeliveredBy = _nonEmpty(deliveredBy);
@@ -447,6 +448,7 @@ class TorosRepository {
         'vehicle_engine_code': ?_nonEmpty(vehicleEngineCode),
         'vehicle_fuel_type': ?_nonEmpty(vehicleFuelType),
         'vehicle_color': ?_nonEmpty(vehicleColor),
+        'next_service_km': ?nextServiceKm,
       },
     );
     return WorkOrder.fromJson(response.data as Map<String, dynamic>);

@@ -88,7 +88,11 @@ class PendingPriceApproval {
 class AgentStatusInfo {
   final bool isRunning;
   final String? lastRunTime;
+  /// Son tarama özeti metni (backend `last_summary.message`).
   final String? lastSummary;
+
+  /// Ürün bazlı "Neden bulunamadı?" teşhis satırları (backend `last_summary.scan_report`).
+  final List<Map<String, dynamic>> scanReport;
   final int pendingApprovalsCount;
   final int activeOpportunitiesCount;
 
@@ -96,15 +100,31 @@ class AgentStatusInfo {
     required this.isRunning,
     this.lastRunTime,
     this.lastSummary,
+    this.scanReport = const [],
     required this.pendingApprovalsCount,
     required this.activeOpportunitiesCount,
   });
 
   factory AgentStatusInfo.fromJson(Map<String, dynamic> json) {
+    // Backend last_summary'yi sözlük döner; eski sürümler metin dönebilir. `as String?`
+    // sözlükte TypeError fırlatıp durum ekranını kırıyordu.
+    final rawSummary = json['last_summary'];
+    String? summaryText;
+    var report = const <Map<String, dynamic>>[];
+    if (rawSummary is Map) {
+      summaryText = rawSummary['message']?.toString();
+      final r = rawSummary['scan_report'];
+      if (r is List) {
+        report = r.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      }
+    } else if (rawSummary != null) {
+      summaryText = rawSummary.toString();
+    }
     return AgentStatusInfo(
       isRunning: json['is_running'] as bool? ?? false,
-      lastRunTime: json['last_run_time'] as String?,
-      lastSummary: json['last_summary'] as String?,
+      lastRunTime: json['last_run_time']?.toString(),
+      lastSummary: summaryText,
+      scanReport: report,
       pendingApprovalsCount: json['pending_approvals_count'] as int? ?? 0,
       activeOpportunitiesCount: json['active_opportunities_count'] as int? ?? 0,
     );

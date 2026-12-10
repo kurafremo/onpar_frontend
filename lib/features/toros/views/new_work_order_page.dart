@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/utils/turkish_text.dart';
 import 'package:intl/intl.dart';
@@ -59,6 +60,11 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
   final _modelController = TextEditingController();
   final _yearController = TextEditingController();
   final _mileageController = TextEditingController();
+
+  /// Sonraki Bakım KM — kullanıcı elle değiştirmedikçe "Giriş KM + 10.000" önerilir.
+  final _nextServiceKmController = TextEditingController();
+  bool _nextServiceKmTouched = false;
+  static const int _serviceIntervalKm = 10000;
 
   // Detaylı araç & kabul alanları (daraltılabilir bölüm)
   final _vinController = TextEditingController();
@@ -119,6 +125,7 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
   void initState() {
     super.initState();
     _plateFocusNode.addListener(_onPlateFocusChanged);
+    _mileageController.addListener(_suggestNextServiceKm);
 
     if (widget.initialServiceCustomer != null) {
       _selectedTorosCustomer = widget.initialServiceCustomer;
@@ -144,7 +151,9 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
     _brandController.dispose();
     _modelController.dispose();
     _yearController.dispose();
+    _mileageController.removeListener(_suggestNextServiceKm);
     _mileageController.dispose();
+    _nextServiceKmController.dispose();
     _vinController.dispose();
     _engineCodeController.dispose();
     _colorController.dispose();
@@ -154,6 +163,16 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
     _intakeNoteController.dispose();
     _complaintController.dispose();
     super.dispose();
+  }
+
+  /// Giriş KM değiştikçe (kullanıcı elle girmediyse) Sonraki Bakım KM = Giriş KM + 10.000.
+  void _suggestNextServiceKm() {
+    if (_nextServiceKmTouched) return;
+    final km = int.tryParse(_mileageController.text.trim());
+    final suggestion = km == null || km < 0 ? '' : '${km + _serviceIntervalKm}';
+    if (_nextServiceKmController.text != suggestion) {
+      _nextServiceKmController.text = suggestion;
+    }
   }
 
   void _onPlateFocusChanged() {
@@ -746,6 +765,7 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
         vehicleEngineCode: _engineCodeController.text.trim(),
         vehicleFuelType: _selectedFuelType,
         vehicleColor: _colorController.text.trim(),
+        nextServiceKm: int.tryParse(_nextServiceKmController.text.trim()),
       );
 
       final partsNote = await _addInitialParts(order.id);
@@ -1384,6 +1404,34 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      key: const ValueKey('next_service_km_field'),
+                      controller: _nextServiceKmController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (v) => _nextServiceKmTouched = v.trim().isNotEmpty,
+                      style: ErpTheme.tabular(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary(context),
+                      ),
+                      decoration: _inputDec(
+                        'Sonraki Bakım KM',
+                        hint: 'Giriş KM + 10.000 önerilir',
+                        suffix: 'KM',
+                      ),
+                      validator: (v) {
+                        final next = int.tryParse((v ?? '').trim());
+                        if ((v ?? '').trim().isEmpty) return null;
+                        if (next == null || next > 5000000) return 'Geçerli bir KM girin';
+                        final inKm = int.tryParse(_mileageController.text.trim());
+                        if (inKm != null && next <= inKm) {
+                          return 'Sonraki bakım KM, giriş KM\'den büyük olmalı';
+                        }
+                        return null;
+                      },
                     ),
                     const SizedBox(height: 14),
                     const Text(

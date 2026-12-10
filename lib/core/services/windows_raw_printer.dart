@@ -150,6 +150,23 @@ class WindowsRawPrinter {
     }
   }
 
+  /// Windows ortak "Dosya Aç" penceresi (.csv/.xlsx). Vazgeçilirse veya
+  /// desteklenmeyen platformda `null` döner.
+  static Future<String?> pickOpenFile({String title = 'Dosya Seç'}) async {
+    if (!isSupportedPlatform) return null;
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'pickOpenFile',
+        {'title': title},
+      );
+      if (raw == null || raw['ok'] != true) return null;
+      final path = raw['path'] as String?;
+      return (path == null || path.isEmpty) ? null : path;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// Windows'taki aktif COM portlarını (COM1, COM3, ...) listeler.
   static Future<List<WindowsSerialPortInfo>> listSerialPorts() async {
     if (!isSupportedPlatform) return const [];

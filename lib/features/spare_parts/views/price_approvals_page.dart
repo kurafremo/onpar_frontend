@@ -10,6 +10,7 @@ import '../../../core/widgets/state_feedback_widget.dart';
 import '../models/pending_approval_model.dart';
 import '../providers/price_approvals_provider.dart';
 import 'price_research_report.dart';
+import 'supplier_price_import.dart';
 
 /// Patron ve Yönetici Fiyat Değişiklik Onay Masası (Optimistic UI & State Locking)
 class PriceApprovalsPage extends ConsumerStatefulWidget {
@@ -40,6 +41,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
           .triggerAgentRun();
       if (mounted) {
         AppSnackBar.showSuccess(context, msg);
+        await _showLastScanReport(silentIfEmpty: true);
       }
     } catch (e) {
       if (mounted) {
@@ -51,6 +53,26 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
     } finally {
       if (mounted) {
         setState(() => isRunning = false);
+      }
+    }
+  }
+
+  /// Son toplu taramanın ürün bazlı "Neden bulunamadı?" raporu.
+  Future<void> _showLastScanReport({bool silentIfEmpty = false}) async {
+    try {
+      ref.invalidate(agentStatusProvider);
+      final status = await ref.read(agentStatusProvider.future);
+      if (!mounted) return;
+      if (status.scanReport.isEmpty) {
+        if (!silentIfEmpty) {
+          AppSnackBar.showWarning(context, 'Henüz tarama raporu yok. Ajanı çalıştırın.');
+        }
+        return;
+      }
+      await showScanReportDialog(context, ref, status.scanReport);
+    } catch (e) {
+      if (mounted && !silentIfEmpty) {
+        AppSnackBar.showError(context, 'Rapor alınamadı: ${DioErrorHandler.getErrorMessage(e)}');
       }
     }
   }
@@ -269,6 +291,16 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
             label: const Text('Şimdi Fiyat Tara'),
             onPressed: () => showManualPriceResearch(context, ref),
           ),
+          TextButton.icon(
+            icon: const Icon(Icons.upload_file_rounded, size: 18),
+            label: const Text('Toptancı Excel / CSV Yükle'),
+            onPressed: () => showSupplierPriceImport(context, ref),
+          ),
+          IconButton(
+            icon: const Icon(Icons.assignment_outlined),
+            tooltip: 'Son Tarama Raporu (Neden bulunamadı?)',
+            onPressed: () => _showLastScanReport(),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Yenile',
@@ -395,7 +427,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Google Shopping & B2B Konsensüs Taraması',
+                              'Gemini Resmi Arama • LLM Hakem • Toptancı Listesi',
                               style: TextStyle(
                                 color: AppColors.textSecondary(context),
                                 fontSize: 12,

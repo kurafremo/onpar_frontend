@@ -1,6 +1,7 @@
 #include "hardware_channel.h"
 
 #include <winspool.h>
+#include <commdlg.h>
 
 #include <flutter/standard_method_codec.h>
 
@@ -426,6 +427,56 @@ WindowsHardwareBridge::WindowsHardwareBridge(
         }
         if (method == "closeSerialPort") {
           result->Success(flutter::EncodableValue(HandleCloseSerialPort()));
+          return;
+        }
+        if (method == "pickOpenFile") {
+          // Toptancı fiyat listesi (.csv/.xlsx) seçimi. Modal ortak diyalog,
+          // pencere sahibi olarak UI thread'inde açılmak ZORUNDADIR (ağ/seri işlem değildir).
+          std::wstring title = L"Dosya Se\u00E7";
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("title"));
+            if (it != args->end()) {
+              if (const auto* s = std::get_if<std::string>(&it->second)) {
+                title = Utf8ToWide(*s);
+              }
+            }
+          }
+          std::vector<wchar_t> path_buf(32768, L'\0');
+          const wchar_t filter[] =
+              L"Fiyat Listesi (*.csv;*.xlsx)\0*.csv;*.xlsx;*.xlsm\0"
+              L"T\u00FCm Dosyalar (*.*)\0*.*\0\0";
+          OPENFILENAMEW ofn{};
+          ofn.lStructSize = sizeof(ofn);
+          ofn.hwndOwner = hwnd_;
+          ofn.lpstrFilter = filter;
+          ofn.lpstrFile = path_buf.data();
+          ofn.nMaxFile = static_cast<DWORD>(path_buf.size());
+          ofn.lpstrTitle = title.c_str();
+          ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                      OFN_EXPLORER;
+          flutter::EncodableMap res;
+          if (GetOpenFileNameW(&ofn)) {
+            res[flutter::EncodableValue("ok")] = flutter::EncodableValue(true);
+            res[flutter::EncodableValue("path")] =
+                flutter::EncodableValue(WideToUtf8(path_buf.data()));
+          } else {
+            const DWORD dlg_err = CommDlgExtendedError();
+            res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+            res[flutter::EncodableValue("cancelled")] =
+                flutter::EncodableValue(dlg_err == 0);
+            res[flutter::EncodableValue("win32Error")] =
+                flutter::EncodableValue(static_cast<int64_t>(dlg_err));
+            res[flutter::EncodableValue("stage")] =
+                flutter::EncodableValue(std::string("GetOpenFileNameW"));
+            res[flutter::EncodableValue("errorMessage")] =
+                flutter::EncodableValue(
+                    dlg_err == 0 ? std::string("Kullanıcı vazgeçti")
+                                 : std::string("Ortak dosya diyaloğu hatası: ") +
+                                       std::to_string(dlg_err));
+          }
+          result->Success(flutter::EncodableValue(res));
           return;
         }
         result->NotImplemented();

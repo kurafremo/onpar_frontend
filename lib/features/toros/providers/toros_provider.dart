@@ -198,9 +198,11 @@ class WorkOrdersNotifier extends AsyncNotifier<List<WorkOrder>> {
     String? vehicleEngineCode,
     String? vehicleFuelType,
     String? vehicleColor,
+    int? nextServiceKm,
   }) async {
     final repo = ref.read(torosRepositoryProvider);
     final order = await repo.createWorkOrder(
+      nextServiceKm: nextServiceKm,
       plateNumber: plateNumber,
       serviceCustomerId: serviceCustomerId,
       customerId: customerId,
