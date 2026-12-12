@@ -48,6 +48,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
+[InstallDelete]
+; Eski sürümlerin düz metin olarak bıraktığı .env dosyasını güncellemede sil
+Type: files; Name: "{app}\data\flutter_assets\.env"
+
 [Files]
 ; Ana uygulama ve tüm Flutter Windows release DLL / data dosyaları
 Source: "{#ReleaseBuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion

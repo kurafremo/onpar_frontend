@@ -344,7 +344,7 @@ class AuthNotifier extends Notifier<AppUser?> {
     }
   }
 
-  /// Kurumsal Kullanıcı Kaydı (/api/register)
+  /// Yeni personel hesabı (/api/register) — sunucu yalnız Patron/Yönetici oturumundan kabul eder.
   /// Güvenlik (Faz 7): Yönetici yetkisi asla istemcide verilmez; master_key sunucuda doğrulanır.
   Future<void> register(
     String username,

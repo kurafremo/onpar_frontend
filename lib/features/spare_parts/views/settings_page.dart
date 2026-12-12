@@ -23,6 +23,7 @@ import '../providers/auth_provider.dart';
 import '../providers/spare_part_provider.dart';
 import 'audit_logs_page.dart';
 import 'archive_page.dart';
+import 'staff_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -778,6 +779,33 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
               if (isAdmin) ...[
                 _buildSectionHeader(context, 'YÖNETİM VE GÜVENLİK ARAÇLARI'),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.group_outlined,
+                      color: AppColors.energeticOrange,
+                      size: 20,
+                    ),
+                    title: const Text(
+                      'Personel Yönetimi',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Personel hesaplarını gör, yeni personel ekle, pasife al',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const StaffPage(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
                 Card(
                   child: ListTile(
                     leading: const Icon(

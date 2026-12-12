@@ -7,7 +7,7 @@ import '../../../core/theme/erp_theme.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../providers/auth_provider.dart';
 
-/// Kurumsal Endüstriyel Kayıt Ekranı
+/// Patron: yeni personel hesabı ekranı (Ayarlar → Personel Yönetimi)
 class RegisterPage extends ConsumerStatefulWidget {
   const RegisterPage({super.key});
 
@@ -54,10 +54,10 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
           );
 
       if (mounted) {
-        Navigator.pop(context);
+        Navigator.pop(context, true);
         AppSnackBar.showSuccess(
           context,
-          'Sistem hesabı başarıyla oluşturuldu! Giriş yapabilirsiniz.',
+          'Personel hesabı oluşturuldu. Kullanıcı adı ve şifresiyle giriş yapabilir.',
         );
       }
     } on DioException catch (e) {
@@ -91,7 +91,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
     return Scaffold(
       backgroundColor: AppColors.bg(context),
       appBar: AppBar(
-        title: const Text('Yeni Sistem Hesabı'),
+        title: const Text('Yeni Personel'),
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
@@ -224,7 +224,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Yeni ERP Hesabı Oluştur',
+              'Yeni Personel Hesabı',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -234,7 +234,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Kullanıcının görev yapacağı çalışma alanını seçin ve güvenli bir şifre belirleyin.',
+              'Personelin görev yapacağı çalışma alanını seçin ve güvenli bir şifre belirleyin.',
               style: TextStyle(
                 fontSize: 12.5,
                 color: AppColors.textSecondary(context),
@@ -421,7 +421,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                         ),
                       )
                     : const Text(
-                        'KAYDI TAMAMLA',
+                        'PERSONELİ EKLE',
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,

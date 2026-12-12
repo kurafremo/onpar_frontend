@@ -32,7 +32,8 @@ void main() {
 
       expect(find.text('Sisteme Giriş'), findsOneWidget);
       expect(find.text('SİSTEME GİRİŞ YAP'), findsOneWidget);
-      expect(find.text('Yeni sistem hesabı oluştur'), findsOneWidget);
+      // Anonim kayıt kapalı: hesap yalnız Patron tarafından açılır
+      expect(find.text('Yeni sistem hesabı oluştur'), findsNothing);
       expect(find.text('Beni Hatırla'), findsOneWidget);
     } finally {
       ErrorWidget.builder = prevErrorBuilder;

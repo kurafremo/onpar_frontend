@@ -50,6 +50,28 @@ class ArchiveItem {
   }
 }
 
+/// Personel hesabı (Patron → Personel Yönetimi).
+class StaffMember {
+  const StaffMember({
+    required this.id,
+    required this.username,
+    required this.role,
+    required this.isActive,
+  });
+
+  final int id;
+  final String username;
+  final String role;
+  final bool isActive;
+
+  factory StaffMember.fromJson(Map<String, dynamic> json) => StaffMember(
+        id: (json['id'] as num).toInt(),
+        username: json['username']?.toString() ?? '-',
+        role: json['role']?.toString() ?? '',
+        isActive: json['is_active'] == true,
+      );
+}
+
 /// Personel iskonto limiti ve belge iskonto satırı ayarı.
 class DiscountPolicySettings {
   const DiscountPolicySettings({
@@ -85,6 +107,25 @@ class ErpAdminRepository {
       return BelowCostWarning(DioErrorHandler.getErrorMessage(e));
     }
     return Exception(DioErrorHandler.getErrorMessage(e));
+  }
+
+  Future<List<StaffMember>> getStaff() async {
+    try {
+      final res = await dioClient.get('/api/users');
+      return (res.data as List)
+          .map((e) => StaffMember.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } on DioException catch (e) {
+      throw _wrap(e);
+    }
+  }
+
+  Future<void> setStaffActive(int userId, bool isActive) async {
+    try {
+      await dioClient.put('/api/users/$userId/status', data: {'is_active': isActive});
+    } on DioException catch (e) {
+      throw _wrap(e);
+    }
   }
 
   Future<List<ArchiveItem>> getArchive({String entity = 'all'}) async {

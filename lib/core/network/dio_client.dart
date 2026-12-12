@@ -1,6 +1,5 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../constants/constants.dart';
 import 'dio_error_handler.dart';
@@ -19,10 +18,10 @@ class DioClient {
   Future<bool>? _refreshFuture;
 
   /// Dinamik ve Güvenli Base URL Belirleme
-  /// Eğer .env içinde yanlışlıkla sonuna `/api` veya `/` eklenmişse temizler
+  /// Eğer API_BASE_URL (--dart-define) sonuna yanlışlıkla `/api` veya `/` eklenmişse temizler
   /// böylece `/api/api/toros/...` kaynaklı 404 hatalarını kökten engeller.
   static String getEffectiveBaseUrl() {
-    String url = dotenv.env['BASE_URL'] ?? ApiConstants.baseUrl;
+    String url = ApiConstants.baseUrl;
     url = url.trim();
     url = url.replaceAll(RegExp(r'/+$'), '');
     if (url.toLowerCase().endsWith('/api')) {
@@ -257,8 +256,6 @@ class DioClient {
     }
     return path == '/login' ||
         path == '/api/login' ||
-        path == '/register' ||
-        path == '/api/register' ||
         path.contains('/refresh-token') ||
         path == '/health' ||
         path == '/api/health' ||

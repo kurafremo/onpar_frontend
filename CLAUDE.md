@@ -6,7 +6,7 @@ Kök kurallar için `../../CLAUDE.md`. Bu dosya Flutter ve Win32 runner'a özgü
 
 ```
 lib/main.dart                        Uygulama girişi, rootNavigatorKey, GlobalBarcodeListenerWidget sarmalayıcısı
-lib/core/network/dio_client.dart     Tekil Dio (baseUrl: .env BASE_URL || https://api.torosoto.com), token yenileme
+lib/core/network/dio_client.dart     Tekil Dio (baseUrl: --dart-define=API_BASE_URL || https://api.torosoto.com), token yenileme
 lib/core/services/
   hardware_barcode_service.dart      HID klavye "burst" algılama + COM seri okuyucu, ScopedBarcodeHandler yığını
   printer_service.dart               Termal (TSPL) + A4 yazıcı motoru, DualPrinterSettings (SharedPreferences)

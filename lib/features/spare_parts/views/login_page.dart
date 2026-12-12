@@ -8,7 +8,6 @@ import '../../../core/theme/theme_provider.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../providers/auth_provider.dart';
-import 'register_page.dart';
 
 /// Kurumsal Endüstriyel Otomotiv ERP Giriş Ekranı
 class LoginPage extends ConsumerStatefulWidget {
@@ -527,18 +526,12 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             ),
             const SizedBox(height: 12),
 
-            TextButton(
-              onPressed: _isLoading
-                  ? null
-                  : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const RegisterPage(),
-                        ),
-                      ),
-              child: const Text(
-                'Yeni sistem hesabı oluştur',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+            Text(
+              'Hesabınız yoksa yöneticinize (Patron) başvurun.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textSecondary(context),
               ),
             ),
           ],
