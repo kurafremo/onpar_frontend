@@ -7,6 +7,20 @@ class DioErrorHandler {
       ? 'Sunucuda beklenmeyen bir hata oluştu (HTTP 500). Tekrarlarsa yöneticinize bildirin.'
       : 'Sunucu şu an meşgul, lütfen tekrar deneyin. (HTTP $statusCode)';
 
+  /// Satış gönderilirken bağlantı koptuysa gösterilecek açıklama. İstek sunucuya ulaşmış
+  /// olabilecekse "kaydedilmedi" denmez: kasiyer satışı körlemesine tekrar girip ikiye katlamasın.
+  static String saleConnectionFailureMessage(DioException e) {
+    final cause = '${e.message} ${e.error}'.toLowerCase();
+    final neverSent = e.type == DioExceptionType.connectionTimeout ||
+        cause.contains('failed host lookup') ||
+        cause.contains('connection refused') ||
+        cause.contains('network is unreachable');
+    return neverSent
+        ? 'Sunucuya ulaşılamadı, satış KAYDEDİLMEDİ. İnterneti kontrol edip tekrar deneyin.'
+        : 'Sunucudan yanıt alınamadı, satış kaydedilmiş olabilir. '
+            'Tekrar denemeden önce Satış Defteri\'ni kontrol edin.';
+  }
+
   /// Hatayı kullanıcı dostu Türkçe açıklamaya dönüştürür
   static String getErrorMessage(dynamic error) {
     if (error is DioException) {

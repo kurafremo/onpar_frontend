@@ -243,6 +243,9 @@ class ErpAdminRepository {
         },
       );
     } on DioException catch (e) {
+      if (DioErrorHandler.isConnectionError(e)) {
+        throw Exception(DioErrorHandler.saleConnectionFailureMessage(e));
+      }
       throw _wrap(e);
     }
   }

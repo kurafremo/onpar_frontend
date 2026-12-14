@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:on_par/core/network/dio_client.dart';
+import '../../../core/offline/local_database_helper.dart';
 import '../../../core/offline/offline_sync_manager.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../../../core/network/in_flight.dart';
@@ -76,6 +77,9 @@ class SparePartRepository {
       await dioClient.post('/api/sales/', data: record.toJson());
     } on DioException catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
+        if (!LocalDatabaseHelper.isSupportedPlatform) {
+          throw Exception(DioErrorHandler.saleConnectionFailureMessage(e));
+        }
         await OfflineSyncManager().enqueueSale(record);
         return;
       }
@@ -96,6 +100,9 @@ class SparePartRepository {
       await dioClient.post('/api/sales/bulk', data: payload);
     } on DioException catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
+        if (!LocalDatabaseHelper.isSupportedPlatform) {
+          throw Exception(DioErrorHandler.saleConnectionFailureMessage(e));
+        }
         await OfflineSyncManager().enqueueBulkSale(records);
         return;
       }

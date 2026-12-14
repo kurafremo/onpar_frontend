@@ -27,15 +27,18 @@ class OfflineSyncManager {
     }
   }
 
+  /// Masaüstünde kuyruk yoktur; satış saklanmış gibi sessizce dönmek yerine hata verilir.
+  void _requireQueue() {
+    if (!LocalDatabaseHelper.isSupportedPlatform) {
+      throw Exception(
+        'Sunucuya ulaşılamadı. Tekrar denemeden önce Satış Defteri\'ni kontrol edin.',
+      );
+    }
+  }
+
   /// Satışı yerel SQLite kuyruğuna ekler (FIFO)
   Future<void> enqueueSale(SaleRecord record) async {
-    if (!LocalDatabaseHelper.isSupportedPlatform) {
-      AppSnackBar.showError(
-        null,
-        'Sunucuya ulaşılamıyor. Lütfen internet bağlantınızı kontrol edip satışı tekrar deneyin.',
-      );
-      return;
-    }
+    _requireQueue();
     await _dbHelper.enqueueSale(record);
 
     AppSnackBar.showOffline(
@@ -46,13 +49,7 @@ class OfflineSyncManager {
 
   /// Toplu satışları yerel SQLite kuyruğuna ekler
   Future<void> enqueueBulkSale(List<SaleRecord> records) async {
-    if (!LocalDatabaseHelper.isSupportedPlatform) {
-      AppSnackBar.showError(
-        null,
-        'Sunucuya ulaşılamıyor. Lütfen internet bağlantınızı kontrol edip satışı tekrar deneyin.',
-      );
-      return;
-    }
+    _requireQueue();
     await _dbHelper.enqueueBulkSale(records);
 
     AppSnackBar.showOffline(
