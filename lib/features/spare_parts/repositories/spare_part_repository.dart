@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:on_par/core/network/dio_client.dart';
 import '../../../core/offline/offline_sync_manager.dart';
 import '../../../core/network/dio_error_handler.dart';
+import '../../../core/network/in_flight.dart';
 import '../models/spare_part_model.dart';
 import '../models/sale_record_model.dart';
 import '../../toros/models/cross_shop_models.dart';
@@ -164,6 +165,25 @@ class SparePartRepository {
     int skip = 0,
     int limit = 50,
     bool criticalOnly = false,
+  }) {
+    return InFlightRequests.run(
+      'spare-parts|$query|$brand|$skip|$limit|$criticalOnly',
+      () => _fetchSpareParts(
+        query: query,
+        brand: brand,
+        skip: skip,
+        limit: limit,
+        criticalOnly: criticalOnly,
+      ),
+    );
+  }
+
+  Future<List<SparePart>> _fetchSpareParts({
+    required String query,
+    required String? brand,
+    required int skip,
+    required int limit,
+    required bool criticalOnly,
   }) async {
     try {
       final response = await dioClient.get(
@@ -255,7 +275,10 @@ class SparePartRepository {
   }
 
   /// Marka Özetleri (/api/brands/summary)
-  Future<List<Map<String, dynamic>>> getBrandsSummary() async {
+  Future<List<Map<String, dynamic>>> getBrandsSummary() =>
+      InFlightRequests.run('brands-summary', _fetchBrandsSummary);
+
+  Future<List<Map<String, dynamic>>> _fetchBrandsSummary() async {
     try {
       final response = await dioClient.get('/api/brands/summary');
       return _parseBrandsList(response.data);

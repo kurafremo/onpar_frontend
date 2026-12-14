@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:on_par/core/network/dio_client.dart';
 import 'package:on_par/core/services/notification_service.dart';
 import '../../../core/network/dio_error_handler.dart';
+import '../../../core/network/in_flight.dart';
 import '../../../core/utils/snackbar_utils.dart';
 
 const _secureStorage = FlutterSecureStorage();
@@ -250,8 +251,16 @@ class AuthNotifier extends Notifier<AppUser?> {
     }
   }
 
+  Future<void>? _loginInFlight;
+
   /// OAuth2 Standart Form-Data ile Güvenli Giriş (/api/login)
-  Future<void> login(String username, String password) async {
+  /// Giriş sürerken gelen ikinci çağrı (çift Enter/tıklama) yeni istek açmaz, sürene bağlanır.
+  Future<void> login(String username, String password) {
+    return _loginInFlight ??= _performLogin(username, password)
+        .whenComplete(() => _loginInFlight = null);
+  }
+
+  Future<void> _performLogin(String username, String password) async {
     try {
       final cleanUsername = username.trim();
 
@@ -411,6 +420,8 @@ class AuthNotifier extends Notifier<AppUser?> {
     await _secureStorage.delete(key: 'jwt_token');
     await _secureStorage.delete(key: 'refresh_token');
     dioClient.options.headers.remove('Authorization');
+    // Süren istekler eski kullanıcıya aittir; sonraki oturum onlara bağlanmasın
+    InFlightRequests.clear();
     state = null;
     rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
   }

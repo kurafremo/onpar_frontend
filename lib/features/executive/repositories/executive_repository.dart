@@ -1,6 +1,8 @@
 // lib/features/executive/repositories/executive_repository.dart
 
+import 'package:dio/dio.dart';
 import '../../../core/network/dio_client.dart';
+import '../../../core/network/in_flight.dart';
 import '../models/executive_dashboard_model.dart';
 
 class ExecutiveApiRoutes {
@@ -13,32 +15,36 @@ class ExecutiveApiRoutes {
       '/api/toros/intercompany-transactions/$txId/settle';
 }
 
+/// Patron ekranı okumaları 30 sn'de bir arka planda da yenilenir: aynı anda tek istek gider ve
+/// hata köşe bildirimi yerine ekranın kendi hata alanında gösterilir.
 class ExecutiveRepository {
+  Future<Map<String, dynamic>> _read(String path, [Map<String, dynamic>? query]) {
+    return InFlightRequests.run('$path|$query', () async {
+      final response = await dioClient.get(
+        path,
+        queryParameters: query,
+        options: Options(extra: DioClient.silent),
+      );
+      return response.data as Map<String, dynamic>;
+    });
+  }
+
   Future<ExecutiveDashboardSummaryData> getSummary({
     String period = 'today',
   }) async {
-    final response = await dioClient.get(
-      ExecutiveApiRoutes.summary,
-      queryParameters: {'period': period.toLowerCase()},
-    );
     return ExecutiveDashboardSummaryData.fromJson(
-      response.data as Map<String, dynamic>,
+      await _read(ExecutiveApiRoutes.summary, {'period': period.toLowerCase()}),
     );
   }
 
   Future<ExecutiveRevenueChartData> getRevenueChart({int days = 7}) async {
-    final response = await dioClient.get(
-      ExecutiveApiRoutes.revenueChart,
-      queryParameters: {'days': days},
-    );
     return ExecutiveRevenueChartData.fromJson(
-      response.data as Map<String, dynamic>,
+      await _read(ExecutiveApiRoutes.revenueChart, {'days': days}),
     );
   }
 
   Future<ExecutiveAlertsData> getAlerts() async {
-    final response = await dioClient.get(ExecutiveApiRoutes.alerts);
-    return ExecutiveAlertsData.fromJson(response.data as Map<String, dynamic>);
+    return ExecutiveAlertsData.fromJson(await _read(ExecutiveApiRoutes.alerts));
   }
 
   /// GÖREV 2: Gün Sonu Mahsuplaşma Modalı -> POST /api/toros/intercompany-transactions/{tx_id}/settle

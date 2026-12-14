@@ -41,8 +41,12 @@ void main() async {
     }
   }
 
-  runApp(const ProviderScope(child: OnParApp()));
+  runApp(const ProviderScope(retry: noProviderRetry, child: OnParApp()));
 }
+
+/// Riverpod 3 hata veren sağlayıcıyı varsayılan olarak 10 kez yeniden çağırır; bu, her sunucu
+/// hatasını peş peşe isteklere ve uyarılara çeviriyordu. Tek yeniden deneme `DioClient` içindedir.
+Duration? noProviderRetry(int retryCount, Object error) => null;
 
 /// Sayfa geçişlerinde bayat bildirimi (toast) temizler.
 final AppSnackBarRouteObserver _snackBarRouteObserver = AppSnackBarRouteObserver();

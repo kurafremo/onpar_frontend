@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../constants/constants.dart';
 import 'dio_error_handler.dart';
+import 'in_flight.dart';
 import '../utils/snackbar_utils.dart';
 
 /// Zırhlı Kurumsal Dio İstemcisi
@@ -47,6 +48,68 @@ class DioClient {
     return path;
   }
 
+  /// Geçici hatada ikinci denemeden önceki bekleme.
+  static const Duration retryDelay = Duration(milliseconds: 700);
+
+  /// `Options(extra: DioClient.silent)`: hata köşe bildirimi basmaz (ekran hatayı kendi gösterir).
+  static const Map<String, dynamic> silent = {'silent': true};
+
+  /// Arka planda çalışan, kullanıcının başlatmadığı uçlar.
+  static const List<String> _backgroundPaths = [
+    '/pricing/agent/status',
+    '/app/version',
+    '/health',
+    '/notifications/register-device',
+  ];
+
+  /// Hata için köşe bildirimi gösterilmeli mi? İptaller ve arka plan istekleri sessizdir.
+  static bool shouldNotify(DioException e) =>
+      e.type != DioExceptionType.cancel &&
+      e.requestOptions.extra['silent'] != true &&
+      !_backgroundPaths.any(e.requestOptions.path.endsWith);
+
+  /// Geçici hata bir kez yeniden denenebilir mi?
+  ///
+  /// Kayıt yapan istekler (satış, tahsilat...) yalnız sunucuya hiç işlenmediği kesinse tekrarlanır
+  /// (429 veya bağlantı hiç kurulamadı). 502/503 ve yanıt zaman aşımında kayıt oluşmuş olabilir;
+  /// tekrar denemek mükerrer satış/tahsilat doğurur.
+  static bool shouldRetry(DioException e) {
+    final options = e.requestOptions;
+    if (options.extra['retried'] == true) return false;
+
+    final status = e.response?.statusCode;
+    if (status == 429) {
+      final wait = int.tryParse(e.response?.headers.value('retry-after') ?? '');
+      return wait == null || wait <= 1;
+    }
+    if (e.type == DioExceptionType.connectionTimeout) return true;
+
+    final isRepeatable = options.method.toUpperCase() == 'GET' ||
+        options.path.endsWith('/login');
+    return isRepeatable &&
+        (status == 502 ||
+            status == 503 ||
+            e.type == DioExceptionType.sendTimeout ||
+            e.type == DioExceptionType.receiveTimeout ||
+            e.type == DioExceptionType.connectionError);
+  }
+
+  /// Hata teşhisi (yalnız debug): tam adres, durum kodu ve Dio hata türü.
+  static void logFailure(DioException e) {
+    if (!kDebugMode) return;
+    debugPrint(
+      '[DIO HATA] ${e.requestOptions.method} ${e.requestOptions.uri} '
+      'statusCode=${e.response?.statusCode} type=${e.type}',
+    );
+  }
+
+  Future<Response<dynamic>> _resend(RequestOptions options) {
+    final data = options.data;
+    // Gönderilmiş FormData ikinci kez kullanılamaz
+    if (data is FormData) options.data = data.clone();
+    return _dio.fetch(options);
+  }
+
   DioClient() {
     final baseUrl = getEffectiveBaseUrl();
     final baseOptions = BaseOptions(
@@ -65,57 +128,45 @@ class DioClient {
     _dio = Dio(baseOptions);
     _refreshDio = Dio(baseOptions);
 
-    // 1. Ağ Dalgalanmalarına ve Prefix Uyumsuzluklarına Karşı Akıllı Retry Interceptor
+    // 1. Geçici Hatalar ve Prefix Uyumsuzlukları İçin Yeniden Deneme Interceptor'u
+    // Kuyruklu (Queued) sürüm KULLANILMAZ: içeriden atılan ikinci istek de hata alırsa aynı
+    // kuyruğu bekler ve hem o istek hem sonraki tüm hatalar sonsuza dek askıda kalır.
     _dio.interceptors.add(
-      QueuedInterceptorsWrapper(
+      InterceptorsWrapper(
         onError: (DioException err, handler) async {
           final requestOptions = err.requestOptions;
+          logFailure(err);
 
           // A) 404 Rota Yedekleme (Fallback Prefix Retry):
           // Eğer '/api/...' rotası 404 döndüyse ve henüz fallback denenmediyse '/...' rotasını dene
-          final statusCode = err.response?.statusCode;
           final alreadyTriedFallback =
               requestOptions.extra['prefix_fallback_tried'] == true;
-
-          if (statusCode == 404 && !alreadyTriedFallback) {
+          if (err.response?.statusCode == 404 && !alreadyTriedFallback) {
             final currentPath = requestOptions.path;
-            String? alternatePath;
-            if (currentPath.startsWith('/api/')) {
-              alternatePath = currentPath.substring(4); // '/api/toros/...' -> '/toros/...'
-            } else if (!currentPath.startsWith('/api/')) {
-              alternatePath = '/api$currentPath';
-            }
-
-            if (alternatePath != null && alternatePath != currentPath) {
-              requestOptions.extra['prefix_fallback_tried'] = true;
-              requestOptions.path = alternatePath;
-              try {
-                final response = await _dio.fetch(requestOptions);
-                return handler.resolve(response);
-              } catch (_) {
-                // Alternatif rota da 404 döndüyse orijinal yola geri al ve devam et
-                requestOptions.path = currentPath;
-              }
+            requestOptions.extra['prefix_fallback_tried'] = true;
+            requestOptions.path = currentPath.startsWith('/api/')
+                ? currentPath.substring(4) // '/api/toros/...' -> '/toros/...'
+                : '/api$currentPath';
+            try {
+              return handler.resolve(await _resend(requestOptions));
+            } on DioException catch (second) {
+              // Alternatif rota da 404 ise ilk yanıtın açıklaması korunur
+              requestOptions.path = currentPath;
+              if (second.response?.statusCode == 404) return handler.next(err);
+              return handler.reject(second);
             }
           }
 
-          // B) Ağ Zaman Aşımı / Kopmaları İçin Yeniden Deneme (GET istekleri için azami 2 deneme)
-          final retryCount = (requestOptions.extra['retry_count'] as int?) ?? 0;
-          final isGetRequest = requestOptions.method.toUpperCase() == 'GET';
-          final isNetworkTimeout =
-              err.type == DioExceptionType.connectionTimeout ||
-                  err.type == DioExceptionType.receiveTimeout ||
-                  err.type == DioExceptionType.connectionError;
-
-          if (isGetRequest && isNetworkTimeout && retryCount < 2) {
-            requestOptions.extra['retry_count'] = retryCount + 1;
-            await Future.delayed(
-              Duration(milliseconds: 1000 * (retryCount + 1)),
-            );
+          // B) Geçici hata: kullanıcıya uyarı göstermeden önce bir kez daha dene
+          if (shouldRetry(err)) {
+            requestOptions.extra['retried'] = true;
+            await Future.delayed(retryDelay);
             try {
-              final response = await _dio.fetch(requestOptions);
-              return handler.resolve(response);
-            } catch (_) {}
+              return handler.resolve(await _resend(requestOptions));
+            } on DioException catch (second) {
+              // İkinci deneme tüm interceptor'lardan geçti (uyarı gösterildi); tekrar gösterme
+              return handler.reject(second);
+            }
           }
           return handler.next(err);
         },
@@ -140,8 +191,14 @@ class DioClient {
           }
           return handler.next(options);
         },
+        onResponse: (response, handler) {
+          _releaseInFlightAfterWrite(response.requestOptions);
+          return handler.next(response);
+        },
         onError: (DioException e, handler) async {
+          _releaseInFlightAfterWrite(e.requestOptions);
           final statusCode = e.response?.statusCode;
+          final notify = shouldNotify(e);
 
           // 1. 401 Unauthorized -> Sessiz Token Yenileme (Sonsuz döngü korumalı)
           if (statusCode == 401) {
@@ -192,25 +249,29 @@ class DioClient {
               forbiddenMsg = responseData['detail'].toString();
             }
 
-            AppSnackBar.showWarning(null, forbiddenMsg);
+            if (notify) AppSnackBar.showWarning(null, forbiddenMsg);
             return handler.next(e);
           }
 
           // 3. 524 / 504 Timeout
           if (statusCode == 524 || statusCode == 504) {
-            AppSnackBar.showWarning(
-              null,
-              'Sunucu işlemi zaman aşımına uğradı (Cloudflare 524). Lütfen tekrar deneyin.',
-            );
+            if (notify) {
+              AppSnackBar.showWarning(
+                null,
+                'Sunucu işlemi zaman aşımına uğradı (Cloudflare 524). Lütfen tekrar deneyin.',
+              );
+            }
             return handler.next(e);
           }
 
           // 4. 500+ Sunucu Hatası
           if (statusCode != null && statusCode >= 500) {
-            AppSnackBar.showWarning(
-              null,
-              'Sunucu şu an meşgul, lütfen tekrar deneyin.',
-            );
+            if (notify) {
+              AppSnackBar.showWarning(
+                null,
+                DioErrorHandler.serverErrorMessage(statusCode),
+              );
+            }
             return handler.next(e);
           }
 
@@ -221,10 +282,12 @@ class DioClient {
 
           // 6. Çevrimdışı / Ağ Kopması
           if (DioErrorHandler.isConnectionError(e)) {
-            AppSnackBar.showOffline(
-              null,
-              'Sunucuya ulaşılamıyor (Ağ/Zaman Aşımı). Çevrimdışı moda geçildi.',
-            );
+            if (notify) {
+              AppSnackBar.showOffline(
+                null,
+                'Sunucuya ulaşılamıyor (Ağ/Zaman Aşımı). Çevrimdışı moda geçildi.',
+              );
+            }
             return handler.next(e);
           }
 
@@ -247,6 +310,10 @@ class DioClient {
         ),
       );
     }
+  }
+
+  static void _releaseInFlightAfterWrite(RequestOptions options) {
+    if (options.method.toUpperCase() != 'GET') InFlightRequests.clear();
   }
 
   bool _isPublicRoute(RequestOptions options) {

@@ -118,6 +118,7 @@ class OfflineSyncManager {
 
   /// Stok kataloğunu SQLite tablosuna batch olarak yazar (RAM şişmez, diske saklanır)
   Future<void> cacheSpareParts(List<SparePart> parts) async {
+    if (!LocalDatabaseHelper.isSupportedPlatform) return;
     try {
       await _dbHelper.upsertSpareParts(parts);
     } catch (e) {
@@ -132,6 +133,7 @@ class OfflineSyncManager {
     int limit = 50,
     int offset = 0,
   }) async {
+    if (!LocalDatabaseHelper.isSupportedPlatform) return [];
     try {
       return await _dbHelper.getSparePartsPaged(
         query: query,
@@ -147,6 +149,7 @@ class OfflineSyncManager {
 
   /// Çevrimdışı durumdayken kritik stok listesini diskten okur
   Future<List<SparePart>> getCachedCriticalParts() async {
+    if (!LocalDatabaseHelper.isSupportedPlatform) return [];
     try {
       return await _dbHelper.getCriticalStockParts();
     } catch (e) {

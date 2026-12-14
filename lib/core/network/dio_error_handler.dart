@@ -2,6 +2,11 @@ import 'package:dio/dio.dart';
 
 /// Dio ve Ağ Hatalarını Yöneten Kurumsal Hata Dönüştürücü
 class DioErrorHandler {
+  /// 5xx köşe bildirimi: "meşgul" yalnız geçici kodlarda söylenir; 500 gerçek bir sunucu hatasıdır.
+  static String serverErrorMessage(int statusCode) => statusCode == 500
+      ? 'Sunucuda beklenmeyen bir hata oluştu (HTTP 500). Tekrarlarsa yöneticinize bildirin.'
+      : 'Sunucu şu an meşgul, lütfen tekrar deneyin. (HTTP $statusCode)';
+
   /// Hatayı kullanıcı dostu Türkçe açıklamaya dönüştürür
   static String getErrorMessage(dynamic error) {
     if (error is DioException) {
