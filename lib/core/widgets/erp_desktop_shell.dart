@@ -14,6 +14,7 @@ import '../../features/spare_parts/views/audit_logs_page.dart';
 import '../../features/spare_parts/views/critical_stock_page.dart';
 import '../../features/spare_parts/views/customers_page.dart';
 import '../../features/spare_parts/views/price_approvals_page.dart';
+import '../../features/spare_parts/views/purchase_invoices_page.dart';
 import '../../features/spare_parts/views/sales_ledger_page.dart';
 import '../../features/spare_parts/views/settings_page.dart';
 import '../../features/spare_parts/views/suppliers_page.dart';
@@ -281,6 +282,12 @@ class ErpDesktopShell extends ConsumerWidget {
                           icon: Icons.add_business_outlined,
                           onTap: () => _pushPage(context, const AddSupplierPage()),
                         ),
+                        if (isAdmin)
+                          _SidebarNavItem(
+                            label: 'Fatura İçe Aktarma',
+                            icon: Icons.receipt_long_outlined,
+                            onTap: () => _pushPage(context, const PurchaseInvoicesPage()),
+                          ),
                         if (isAdmin)
                           _SidebarNavItem(
                             label: 'Fiyat Onay Masası',

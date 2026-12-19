@@ -430,9 +430,11 @@ WindowsHardwareBridge::WindowsHardwareBridge(
           return;
         }
         if (method == "pickOpenFile") {
-          // Toptancı fiyat listesi (.csv/.xlsx) seçimi. Modal ortak diyalog,
+          // Toptancı fiyat listesi (.csv/.xlsx) veya kind="invoice" ile fatura
+          // (.xml/.pdf/.jpg/.png) seçimi. Modal ortak diyalog,
           // pencere sahibi olarak UI thread'inde açılmak ZORUNDADIR (ağ/seri işlem değildir).
           std::wstring title = L"Dosya Se\u00E7";
+          bool invoice = false;
           const auto* args =
               std::get_if<flutter::EncodableMap>(call.arguments());
           if (args) {
@@ -442,15 +444,23 @@ WindowsHardwareBridge::WindowsHardwareBridge(
                 title = Utf8ToWide(*s);
               }
             }
+            auto it_kind = args->find(flutter::EncodableValue("kind"));
+            if (it_kind != args->end()) {
+              const auto* s = std::get_if<std::string>(&it_kind->second);
+              invoice = s && *s == "invoice";
+            }
           }
           std::vector<wchar_t> path_buf(32768, L'\0');
+          const wchar_t invoice_filter[] =
+              L"Fatura (*.xml;*.pdf;*.jpg;*.png)\0*.xml;*.pdf;*.jpg;*.jpeg;*.png\0"
+              L"T\u00FCm Dosyalar (*.*)\0*.*\0\0";
           const wchar_t filter[] =
               L"Fiyat Listesi (*.csv;*.xlsx)\0*.csv;*.xlsx;*.xlsm\0"
               L"T\u00FCm Dosyalar (*.*)\0*.*\0\0";
           OPENFILENAMEW ofn{};
           ofn.lStructSize = sizeof(ofn);
           ofn.hwndOwner = hwnd_;
-          ofn.lpstrFilter = filter;
+          ofn.lpstrFilter = invoice ? invoice_filter : filter;
           ofn.lpstrFile = path_buf.data();
           ofn.nMaxFile = static_cast<DWORD>(path_buf.size());
           ofn.lpstrTitle = title.c_str();

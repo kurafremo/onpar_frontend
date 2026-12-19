@@ -19,6 +19,7 @@ import '../../features/spare_parts/views/critical_stock_page.dart';
 import '../../features/spare_parts/views/customer_detail_page.dart';
 import '../../features/spare_parts/views/part_detail_page.dart';
 import '../../features/spare_parts/views/price_approvals_page.dart';
+import '../../features/spare_parts/views/purchase_invoices_page.dart';
 import '../../features/spare_parts/views/supplier_detail_page.dart';
 import '../../features/toros/providers/toros_provider.dart';
 import '../../features/toros/views/new_work_order_page.dart';
@@ -204,6 +205,15 @@ class _ErpCommandPaletteDialogState
           icon: Icons.warning_amber_rounded,
           iconColor: AppColors.dangerRed,
           onSelect: () => _pushFromRoot(const CriticalStockPage()),
+        ),
+      if (isAdmin)
+        _PaletteEntry(
+          category: 'HIZLI İŞLEM',
+          title: 'Fatura İçe Aktarma & Stok Onay',
+          subtitle: 'Tedarikçi faturasını XML, PDF veya fotoğraftan stoğa işle',
+          icon: Icons.receipt_long_outlined,
+          iconColor: AppColors.accentBlue,
+          onSelect: () => _pushFromRoot(const PurchaseInvoicesPage()),
         ),
       if (isAdmin)
         _PaletteEntry(

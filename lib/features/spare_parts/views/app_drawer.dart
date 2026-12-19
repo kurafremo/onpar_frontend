@@ -16,6 +16,7 @@ import 'critical_stock_page.dart';
 import 'settings_page.dart';
 import 'customers_page.dart';
 import 'price_approvals_page.dart';
+import 'purchase_invoices_page.dart';
 import '../../toros/views/new_work_order_page.dart';
 import '../../toros/views/toros_customers_page.dart';
 import '../../toros/views/toros_vehicles_page.dart';
@@ -287,6 +288,21 @@ class AppDrawer extends ConsumerWidget {
                             .switchModule(ActiveErpModule.onPar);
                       },
                       isActive: activeModule == ActiveErpModule.onPar,
+                    ),
+                  if (isAdmin)
+                    _buildMenuItem(
+                      context,
+                      'Fatura İçe Aktarma',
+                      Icons.receipt_long_outlined,
+                      () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const PurchaseInvoicesPage(),
+                          ),
+                        );
+                      },
                     ),
                   if (isAdmin)
                     _buildMenuItem(

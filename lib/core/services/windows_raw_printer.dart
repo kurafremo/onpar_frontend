@@ -150,14 +150,14 @@ class WindowsRawPrinter {
     }
   }
 
-  /// Windows ortak "Dosya Aç" penceresi (.csv/.xlsx). Vazgeçilirse veya
-  /// desteklenmeyen platformda `null` döner.
-  static Future<String?> pickOpenFile({String title = 'Dosya Seç'}) async {
+  /// Windows ortak "Dosya Aç" penceresi (.csv/.xlsx; [kind] 'invoice' ise .xml/.pdf/.jpg/.png).
+  /// Vazgeçilirse veya desteklenmeyen platformda `null` döner.
+  static Future<String?> pickOpenFile({String title = 'Dosya Seç', String? kind}) async {
     if (!isSupportedPlatform) return null;
     try {
       final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
         'pickOpenFile',
-        {'title': title},
+        {'title': title, 'kind': ?kind},
       );
       if (raw == null || raw['ok'] != true) return null;
       final path = raw['path'] as String?;
