@@ -4,6 +4,7 @@ class SparePart {
   final String? oemCode;
   final String? barcode;
   final String? brand;
+  final String? category;
   final String? supplierId;
   final String? supplierName;
   final List<String> compatibleVehicles;
@@ -24,6 +25,7 @@ class SparePart {
     this.oemCode,
     this.barcode,
     this.brand,
+    this.category,
     this.compatibleVehicles = const [],
     required this.buyPrice,
     required this.sellPrice,
@@ -87,6 +89,7 @@ class SparePart {
   factory SparePart.fromJson(Map<String, dynamic> json) {
     final rawName = (json['name'] ?? json['part_name'] ?? json['product_name'])?.toString().trim();
     final rawBrand = (json['brand'] ?? json['brand_name'])?.toString().trim();
+    final rawCategory = json['category']?.toString().trim();
     final rawOem = (json['oem_code'] ?? json['oemCode'])?.toString().trim();
     final rawBarcode = (json['barcode'] ?? json['barcode_number'])?.toString().trim();
     final rawSupplierId = (json['supplier_id'] ?? json['supplierId'])?.toString().trim();
@@ -100,6 +103,7 @@ class SparePart {
       oemCode: (rawOem != null && rawOem.isNotEmpty) ? rawOem : null,
       barcode: (rawBarcode != null && rawBarcode.isNotEmpty) ? rawBarcode : null,
       brand: (rawBrand != null && rawBrand.isNotEmpty) ? rawBrand : 'Belirtilmemiş',
+      category: (rawCategory != null && rawCategory.isNotEmpty) ? rawCategory : null,
       supplierId: (rawSupplierId != null && rawSupplierId.isNotEmpty && rawSupplierId != 'null' && rawSupplierId != '0')
           ? rawSupplierId
           : null,
@@ -128,6 +132,7 @@ class SparePart {
       if (oemCode != null && oemCode!.isNotEmpty) 'oem_code': oemCode,
       if (barcode != null && barcode!.isNotEmpty) 'barcode': barcode,
       'brand': (brand != null && brand!.isNotEmpty) ? brand : 'Belirtilmemiş',
+      if (category != null && category!.isNotEmpty) 'category': category,
       'model': compatibleVehicles.isNotEmpty ? compatibleVehicles.join(', ') : null,
       'compatible_vehicles': compatibleVehicles,
       'buy_price': buyPrice,
@@ -148,6 +153,7 @@ class SparePart {
     String? oemCode,
     String? barcode,
     String? brand,
+    String? category,
     String? supplierId,
     String? supplierName,
     List<String>? compatibleVehicles,
@@ -166,6 +172,7 @@ class SparePart {
       oemCode: oemCode ?? this.oemCode,
       barcode: barcode ?? this.barcode,
       brand: brand ?? this.brand,
+      category: category ?? this.category,
       supplierId: supplierId ?? this.supplierId,
       supplierName: supplierName ?? this.supplierName,
       compatibleVehicles: compatibleVehicles ?? this.compatibleVehicles,

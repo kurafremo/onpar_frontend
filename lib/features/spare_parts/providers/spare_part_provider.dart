@@ -75,10 +75,16 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
     }
   }
 
-  Future<SparePart> addPart(SparePart newPart) async {
+  Future<SparePart> addPart(
+    SparePart newPart, {
+    Map<String, dynamic>? barcodeSelection,
+  }) async {
     try {
       final repository = ref.read(sparePartRepositoryProvider);
-      final createdPart = await repository.addSparePart(newPart);
+      final createdPart = await repository.addSparePart(
+        newPart,
+        barcodeSelection: barcodeSelection,
+      );
 
       final currentList = state.value ?? [];
       state = AsyncValue.data([createdPart, ...currentList]);

@@ -48,9 +48,13 @@ class _EditPartPageState extends ConsumerState<EditPartPage> {
   bool _isLoading = false;
   VoidCallback? _unregisterBarcodeHandler;
 
+  /// Altta açık kalan sayfanın (ör. Yeni Parça) modal engeli kapanışta geri verilir.
+  bool _modalWasSuppressed = false;
+
   @override
   void initState() {
     super.initState();
+    _modalWasSuppressed = HardwareBarcodeService().isGlobalModalSuppressed;
     HardwareBarcodeService().isGlobalModalSuppressed = true;
     _selectedSupplierId = widget.part.supplierId;
     _nameController = TextEditingController(text: widget.part.name);
@@ -107,7 +111,7 @@ class _EditPartPageState extends ConsumerState<EditPartPage> {
   @override
   void dispose() {
     _unregisterBarcodeHandler?.call();
-    HardwareBarcodeService().isGlobalModalSuppressed = false;
+    HardwareBarcodeService().isGlobalModalSuppressed = _modalWasSuppressed;
     _nameController.dispose();
     _oemController.dispose();
     _barcodeController.dispose();

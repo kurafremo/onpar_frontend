@@ -21,16 +21,19 @@ class SparePartRepository {
   SparePartRepository();
 
   /// [GÖREV 1]: Kebab-Case ve /api/ Uyumlu Parça Ekleme
-  Future<SparePart> addSparePart(SparePart part) async {
+  ///
+  /// [barcodeSelection]: çözümleyici adayı hakkındaki karar (`barcode_selection`); onay hafızasını besler.
+  Future<SparePart> addSparePart(SparePart part, {Map<String, dynamic>? barcodeSelection}) async {
+    final payload = {...part.toJson(), 'barcode_selection': ?barcodeSelection};
     try {
-      final response = await dioClient.post('/api/spare-parts/', data: part.toJson());
+      final response = await dioClient.post('/api/spare-parts/', data: payload);
       final data = (response.data is Map && response.data['data'] != null)
           ? response.data['data']
           : response.data;
       return SparePart.fromJson(Map<String, dynamic>.from(data as Map));
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        final fallback = await dioClient.post('/spare-parts/', data: part.toJson());
+        final fallback = await dioClient.post('/spare-parts/', data: payload);
         final data = (fallback.data is Map && fallback.data['data'] != null)
             ? fallback.data['data']
             : fallback.data;
@@ -378,7 +381,14 @@ class SparePartRepository {
   }
 
   /// [GÖREV 3]: Gemini AI Akıllı Barkod (/api/ai/smart-barcode)
-  Future<Map<String, dynamic>> fetchAiSmartBarcode(String barcode, {String? promptHint}) async {
+  ///
+  /// Yanıt eski tekli alanlara ek olarak `candidates`, `existing_part`, `barcode_check` taşır
+  /// (bkz. `BarcodeResolution`). [webSearch]: yerel/onaylı sonuç olsa da webde ara.
+  Future<Map<String, dynamic>> fetchAiSmartBarcode(
+    String barcode, {
+    String? promptHint,
+    bool webSearch = false,
+  }) async {
     try {
       final response = await dioClient.post(
         '/api/ai/smart-barcode',
@@ -386,9 +396,10 @@ class SparePartRepository {
           'barcode': barcode.trim(),
           if (promptHint != null && promptHint.trim().isNotEmpty)
             'prompt_hint': promptHint.trim(),
+          if (webSearch) 'web_search': true,
         },
         options: Options(
-          receiveTimeout: const Duration(seconds: 60),
+          receiveTimeout: const Duration(seconds: 75),
           sendTimeout: const Duration(seconds: 60),
         ),
       );
@@ -404,9 +415,10 @@ class SparePartRepository {
             'barcode': barcode.trim(),
             if (promptHint != null && promptHint.trim().isNotEmpty)
               'prompt_hint': promptHint.trim(),
+            if (webSearch) 'web_search': true,
           },
           options: Options(
-            receiveTimeout: const Duration(seconds: 60),
+            receiveTimeout: const Duration(seconds: 75),
             sendTimeout: const Duration(seconds: 60),
           ),
         );
