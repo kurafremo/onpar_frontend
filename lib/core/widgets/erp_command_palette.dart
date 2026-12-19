@@ -20,6 +20,8 @@ import '../../features/spare_parts/views/customer_detail_page.dart';
 import '../../features/spare_parts/views/part_detail_page.dart';
 import '../../features/spare_parts/views/price_approvals_page.dart';
 import '../../features/spare_parts/views/purchase_invoices_page.dart';
+import '../../features/spare_parts/views/sale_price_queue_page.dart';
+import '../../features/spare_parts/repositories/sale_price_queue_repository.dart';
 import '../../features/spare_parts/views/supplier_detail_page.dart';
 import '../../features/toros/providers/toros_provider.dart';
 import '../../features/toros/views/new_work_order_page.dart';
@@ -147,6 +149,7 @@ class _ErpCommandPaletteDialogState
     final isAdmin = user?.isAdmin ?? false;
     final canOnPar = user?.canAccessOnPar ?? false;
     final canToros = user?.canAccessToros ?? false;
+    final salePriceCount = isAdmin ? (ref.watch(salePriceQueueCountProvider).value ?? 0) : 0;
     final q = _query.toLowerCase();
 
     final List<_PaletteEntry> entries = [];
@@ -223,6 +226,17 @@ class _ErpCommandPaletteDialogState
           icon: Icons.verified_outlined,
           iconColor: AppColors.successGreen,
           onSelect: () => _pushFromRoot(const PriceApprovalsPage()),
+        ),
+      if (isAdmin)
+        _PaletteEntry(
+          category: 'HIZLI İŞLEM',
+          title: 'Satış Fiyatı Güncelleme',
+          subtitle: salePriceCount > 0
+              ? '$salePriceCount ürün satış fiyatı bekliyor'
+              : 'Alışı değişen ve yeni ürünlerin satış fiyatını onayla',
+          icon: Icons.sell_outlined,
+          iconColor: AppColors.accentBlue,
+          onSelect: () => _pushFromRoot(const SalePriceQueuePage()),
         ),
       _PaletteEntry(
         category: 'SİSTEM',

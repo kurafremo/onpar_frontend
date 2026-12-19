@@ -15,6 +15,8 @@ import '../../features/spare_parts/views/critical_stock_page.dart';
 import '../../features/spare_parts/views/customers_page.dart';
 import '../../features/spare_parts/views/price_approvals_page.dart';
 import '../../features/spare_parts/views/purchase_invoices_page.dart';
+import '../../features/spare_parts/views/sale_price_queue_page.dart';
+import '../../features/spare_parts/repositories/sale_price_queue_repository.dart';
 import '../../features/spare_parts/views/sales_ledger_page.dart';
 import '../../features/spare_parts/views/settings_page.dart';
 import '../../features/spare_parts/views/suppliers_page.dart';
@@ -91,6 +93,8 @@ class ErpDesktopShell extends ConsumerWidget {
     final pendingApprovalsCount = isAdmin
         ? (ref.watch(pendingApprovalsProvider).value?.length ?? 0)
         : 0;
+
+    final salePriceCount = isAdmin ? (ref.watch(salePriceQueueCountProvider).value ?? 0) : 0;
 
     final Color roleDotColor = isAdmin
         ? AppColors.energeticOrange
@@ -296,6 +300,14 @@ class ErpDesktopShell extends ConsumerWidget {
                             badgeColor: AppColors.energeticOrange,
                             onTap: () =>
                                 _pushPage(context, const PriceApprovalsPage()),
+                          ),
+                        if (isAdmin)
+                          _SidebarNavItem(
+                            label: 'Satış Fiyatı Güncelleme',
+                            icon: Icons.sell_outlined,
+                            badgeCount: salePriceCount,
+                            badgeColor: AppColors.accentBlue,
+                            onTap: () => _pushPage(context, const SalePriceQueuePage()),
                           ),
                         const SizedBox(height: 14),
                       ],

@@ -17,6 +17,7 @@ import '../models/spare_part_model.dart';
 import '../providers/spare_part_provider.dart';
 import '../providers/supplier_provider.dart';
 import '../repositories/purchase_invoice_repository.dart';
+import '../repositories/sale_price_queue_repository.dart';
 import 'purchase_invoices_page.dart' show invoiceStatusColor;
 
 final _tl = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
@@ -199,6 +200,7 @@ class _PurchaseInvoiceDetailPageState extends ConsumerState<PurchaseInvoiceDetai
       ..invalidate(sparePartsProvider)
       ..invalidate(brandPartsProvider)
       ..invalidate(criticalSparePartsProvider)
+      ..invalidate(salePriceQueueCountProvider)
       ..invalidate(supplierProvider);
   }
 
@@ -332,7 +334,7 @@ class _PurchaseInvoiceDetailPageState extends ConsumerState<PurchaseInvoiceDetai
     try {
       part = await showDialog<SparePart>(
         context: context,
-        builder: (_) => _PartPickerDialog(initialQuery: line.item.oemCode ?? line.item.supplierCode ?? ''),
+        builder: (_) => PartPickerDialog(initialQuery: line.item.oemCode ?? line.item.supplierCode ?? ''),
       );
     } finally {
       barcodes.isGlobalModalSuppressed = false;
@@ -833,17 +835,18 @@ class _InvoiceApprovalDialogState extends State<InvoiceApprovalDialog> {
   }
 }
 
-/// "Mevcut ürüne bağla": katalogda arama.
-class _PartPickerDialog extends ConsumerStatefulWidget {
-  const _PartPickerDialog({required this.initialQuery});
+/// Katalogda arayıp ürün seçtirir ("Mevcut ürüne bağla", satış fiyatı kuyruğuna ekleme).
+class PartPickerDialog extends ConsumerStatefulWidget {
+  const PartPickerDialog({super.key, this.initialQuery = '', this.title = 'Mevcut ürüne bağla'});
 
+  final String title;
   final String initialQuery;
 
   @override
-  ConsumerState<_PartPickerDialog> createState() => _PartPickerDialogState();
+  ConsumerState<PartPickerDialog> createState() => _PartPickerDialogState();
 }
 
-class _PartPickerDialogState extends ConsumerState<_PartPickerDialog> {
+class _PartPickerDialogState extends ConsumerState<PartPickerDialog> {
   late final _query = TextEditingController(text: widget.initialQuery);
   Timer? _debounce;
   List<SparePart> _results = const [];
@@ -890,7 +893,7 @@ class _PartPickerDialogState extends ConsumerState<_PartPickerDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Mevcut ürüne bağla'),
+        title: Text(widget.title),
         content: SizedBox(
           width: 620,
           height: 460,

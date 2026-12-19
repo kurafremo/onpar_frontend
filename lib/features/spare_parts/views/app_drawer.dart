@@ -17,6 +17,8 @@ import 'settings_page.dart';
 import 'customers_page.dart';
 import 'price_approvals_page.dart';
 import 'purchase_invoices_page.dart';
+import 'sale_price_queue_page.dart';
+import '../repositories/sale_price_queue_repository.dart';
 import '../../toros/views/new_work_order_page.dart';
 import '../../toros/views/toros_customers_page.dart';
 import '../../toros/views/toros_vehicles_page.dart';
@@ -319,6 +321,22 @@ class AppDrawer extends ConsumerWidget {
                         );
                       },
                     ),
+                  if (isAdmin)
+                    _buildMenuItem(
+                      context,
+                      'Satış Fiyatı Güncelleme',
+                      Icons.sell_outlined,
+                      () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const SalePriceQueuePage(),
+                          ),
+                        );
+                      },
+                      badgeCount: ref.watch(salePriceQueueCountProvider).value ?? 0,
+                    ),
                   _buildMenuItem(
                     context,
                     'Yedek Parçalar (Katalog)',
@@ -551,6 +569,7 @@ class AppDrawer extends ConsumerWidget {
     IconData icon,
     VoidCallback onTap, {
     bool isActive = false,
+    int badgeCount = 0,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
@@ -579,11 +598,13 @@ class AppDrawer extends ConsumerWidget {
             color: AppColors.textPrimary(context),
           ),
         ),
-        trailing: Icon(
-          Icons.chevron_right_rounded,
-          color: AppColors.textTertiary(context),
-          size: 18,
-        ),
+        trailing: badgeCount > 0
+            ? Badge(label: Text(badgeCount > 99 ? '99+' : '$badgeCount'), backgroundColor: AppColors.accentBlue)
+            : Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textTertiary(context),
+                size: 18,
+              ),
         onTap: onTap,
       ),
     );
