@@ -346,7 +346,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
   }
 
   void _showApprovalDialog(PendingPriceApproval item) {
-    bool applyToSellPrice = true;
+    bool updateBuyPrice = false;
+    bool applyToSellPrice = false;
 
     showDialog(
       context: context,
@@ -397,7 +398,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Yeni Tespit Edilen Alış:',
+                    'Tespit Edilen Piyasa Fiyatı:',
                     style: TextStyle(color: AppColors.textSecondary(dialogCtx)),
                   ),
                   Text(
@@ -411,16 +412,35 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                 ],
               ),
               const SizedBox(height: 12),
+              const Text(
+                'Piyasa fiyatı yalnız referans olarak kaydedilir. '
+                'Alış ve satış fiyatı aşağıda işaretlerseniz değişir.',
+                style: TextStyle(fontSize: 13),
+              ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text(
-                  'Satış fiyatını kar marjını koruyarak güncelle',
+                  'Alış fiyatını da bu fiyat yap',
+                  style: TextStyle(fontSize: 13),
+                ),
+                value: updateBuyPrice,
+                onChanged: (val) {
+                  setDialogState(() {
+                    updateBuyPrice = val ?? false;
+                    if (!updateBuyPrice) applyToSellPrice = false;
+                  });
+                },
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Satış fiyatını kâr marjını koruyarak güncelle',
                   style: TextStyle(fontSize: 13),
                 ),
                 value: applyToSellPrice,
-                onChanged: (val) {
-                  setDialogState(() => applyToSellPrice = val ?? true);
-                },
+                onChanged: updateBuyPrice
+                    ? (val) => setDialogState(() => applyToSellPrice = val ?? false)
+                    : null,
               ),
             ],
           ),
@@ -435,15 +455,16 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                 _actionBusy = true;
                 Navigator.pop(ctx);
                 try {
-                  await ref.read(pendingApprovalsProvider.notifier).takeAction(
+                  final message = await ref.read(pendingApprovalsProvider.notifier).takeAction(
                         approvalId: item.id,
                         action: 'APPROVE',
+                        updateBuyPrice: updateBuyPrice,
                         applyToSellPrice: applyToSellPrice,
                       );
                   if (mounted) {
                     AppSnackBar.showSuccess(
                       context,
-                      'Fiyat başarıyla güncellendi.',
+                      message ?? 'Öneri onaylandı.',
                     );
                   }
                 } catch (e) {
@@ -457,7 +478,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                   _actionBusy = false;
                 }
               },
-              child: const Text('Fiyatı Güncelle'),
+              child: const Text('Onayla'),
             ),
           ],
         ),

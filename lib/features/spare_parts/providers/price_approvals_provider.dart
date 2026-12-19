@@ -19,6 +19,23 @@ final agentStatusProvider = FutureProvider.autoDispose<AgentStatusInfo>((ref) as
   return AgentStatusInfo.fromJson(response.data as Map<String, dynamic>);
 });
 
+/// Tekli onay/ret gövdesi. Varsayılan onay yalnız piyasa referansını kaydeder;
+/// marj koruma, alış fiyatı güncellenmiyorsa anlamsız olduğundan gönderilmez.
+Map<String, dynamic> buildApprovalActionPayload({
+  required String action,
+  bool updateBuyPrice = false,
+  bool applyToSellPrice = false,
+  double? customSellPrice,
+  String? note,
+}) =>
+    {
+      'action': action,
+      'update_buy_price': updateBuyPrice,
+      'apply_to_sell_price': updateBuyPrice && applyToSellPrice,
+      'custom_sell_price': customSellPrice,
+      'note': note ?? '',
+    };
+
 class PendingApprovalsNotifier extends AsyncNotifier<List<PendingPriceApproval>> {
   @override
   Future<List<PendingPriceApproval>> build() async {
@@ -55,27 +72,31 @@ class PendingApprovalsNotifier extends AsyncNotifier<List<PendingPriceApproval>>
     ref.invalidate(agentStatusProvider);
   }
 
-  Future<void> takeAction({
+  /// Sunucunun sonuç mesajını döndürür (hangi fiyatların değiştiğini söyler).
+  Future<String?> takeAction({
     required int approvalId,
     required String action, // 'APPROVE' veya 'REJECT'
-    bool applyToSellPrice = true,
+    bool updateBuyPrice = false,
+    bool applyToSellPrice = false,
     double? customSellPrice,
     String? note,
   }) async {
-    final payload = {
-      'action': action,
-      'apply_to_sell_price': applyToSellPrice,
-      'custom_sell_price': customSellPrice,
-      'note': note ?? '',
-    };
+    final payload = buildApprovalActionPayload(
+      action: action,
+      updateBuyPrice: updateBuyPrice,
+      applyToSellPrice: applyToSellPrice,
+      customSellPrice: customSellPrice,
+      note: note,
+    );
+    Response response;
     try {
-      await dioClient.post(
+      response = await dioClient.post(
         '/api/pricing/pending-approvals/$approvalId/action',
         data: payload,
       );
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        await dioClient.post(
+        response = await dioClient.post(
           '/pricing/pending-approvals/$approvalId/action',
           data: payload,
         );
@@ -87,6 +108,8 @@ class PendingApprovalsNotifier extends AsyncNotifier<List<PendingPriceApproval>>
     ref.invalidate(sparePartsProvider);
     ref.invalidate(brandPartsProvider);
     ref.invalidate(criticalSparePartsProvider);
+    final data = response.data;
+    return data is Map ? data['message']?.toString() : null;
   }
 
   Future<Map<String, dynamic>> _postBulk(
