@@ -21,7 +21,33 @@ class PendingPriceApproval {
   final List<Map<String, dynamic>> priceSources;
   final List<String> tiersUsed;
 
+  /// Faz 1 kanıt alanları (eski sunucularda null gelir).
+  final int? confidenceScore;
+  final String? sourceName;
+  final String? rawMatchedTitle;
+  final bool? vatIncluded;
+  final DateTime? fetchedAt;
+  final bool? isOutlierFlag;
+  final String? matchType;
+
   bool get hasEvidence => (sourceCount ?? 0) > 0 && medianPrice != null;
+
+  /// Fiyatı bulunamayan kayıt (onaylanamaz).
+  bool get isNotFound => status == 'NOT_FOUND';
+
+  /// Tarama hatası veya geçersiz (0 TL) öneri.
+  bool get isZeroOrError =>
+      status == 'ERROR' || (!isNotFound && marketPrice <= 0);
+
+  /// Toplu onaya uygun: PENDING ve fiyatı > 0.
+  bool get isApprovable => status == 'PENDING' && marketPrice > 0;
+
+  /// ±%50'den büyük sapma. Sunucu bayrağı yoksa değişim oranından hesaplanır.
+  bool get isOutlier =>
+      isOutlierFlag ?? (currentPrice > 0 && changePercentage.abs() > 50);
+
+  /// Yüksek güven: puan >= 75.
+  bool get isHighConfidence => isApprovable && (confidenceScore ?? 0) >= 75;
 
   PendingPriceApproval({
     required this.id,
@@ -43,6 +69,13 @@ class PendingPriceApproval {
     this.sourceCount,
     this.priceSources = const [],
     this.tiersUsed = const [],
+    this.confidenceScore,
+    this.sourceName,
+    this.rawMatchedTitle,
+    this.vatIncluded,
+    this.fetchedAt,
+    this.isOutlierFlag,
+    this.matchType,
   });
 
   factory PendingPriceApproval.fromJson(Map<String, dynamic> json) {
@@ -75,6 +108,15 @@ class PendingPriceApproval {
       tiersUsed: (json['tiers_used'] is List)
           ? (json['tiers_used'] as List).map((e) => e.toString()).toList()
           : const [],
+      confidenceScore: (json['confidence_score'] as num?)?.toInt(),
+      sourceName: json['source_name'] as String?,
+      rawMatchedTitle: json['raw_matched_title'] as String?,
+      vatIncluded: json['vat_included'] as bool?,
+      fetchedAt: json['fetched_at'] != null
+          ? DateTime.tryParse(json['fetched_at'].toString())
+          : null,
+      isOutlierFlag: json['is_outlier'] as bool?,
+      matchType: json['match_type'] as String?,
     );
   }
 
@@ -84,6 +126,33 @@ class PendingPriceApproval {
     return double.tryParse(v.toString());
   }
 }
+
+/// Fiyat Onay Masası filtreleri.
+enum ApprovalFilter { all, highConfidence, highDeviation, zeroOrError, notFound }
+
+extension ApprovalFilterLabel on ApprovalFilter {
+  String get label => switch (this) {
+        ApprovalFilter.all => 'Tümü',
+        ApprovalFilter.highConfidence => 'Yüksek Güven',
+        ApprovalFilter.highDeviation => 'Yüksek Sapma',
+        ApprovalFilter.zeroOrError => '0 TL / Hatalı',
+        ApprovalFilter.notFound => 'Bulunamadı',
+      };
+
+  bool matches(PendingPriceApproval a) => switch (this) {
+        ApprovalFilter.all => true,
+        ApprovalFilter.highConfidence => a.isHighConfidence,
+        ApprovalFilter.highDeviation => a.isApprovable && a.isOutlier,
+        ApprovalFilter.zeroOrError => a.isZeroOrError,
+        ApprovalFilter.notFound => a.isNotFound,
+      };
+}
+
+List<PendingPriceApproval> filterApprovals(
+  List<PendingPriceApproval> items,
+  ApprovalFilter filter,
+) =>
+    items.where(filter.matches).toList();
 
 class AgentStatusInfo {
   final bool isRunning;

@@ -26,6 +26,274 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
   /// Onay/Ret çift tıklamasında aynı teklif iki kez işlenmesin (çift fiyat güncellemesi).
   bool _actionBusy = false;
 
+  ApprovalFilter _filter = ApprovalFilter.all;
+  final Set<int> _selected = <int>{};
+
+  void _toggle(int id, bool? value) {
+    setState(() {
+      if (value ?? false) {
+        _selected.add(id);
+      } else {
+        _selected.remove(id);
+      }
+    });
+  }
+
+  Widget _filterBar(List<PendingPriceApproval> all, List<PendingPriceApproval> filtered) {
+    final allSelected =
+        filtered.isNotEmpty && filtered.every((e) => _selected.contains(e.id));
+    final someSelected = filtered.any((e) => _selected.contains(e.id));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        children: [
+          Checkbox(
+            tristate: true,
+            value: allSelected ? true : (someSelected ? null : false),
+            onChanged: filtered.isEmpty
+                ? null
+                : (_) => setState(() {
+                      if (allSelected) {
+                        _selected.removeAll(filtered.map((e) => e.id));
+                      } else {
+                        _selected.addAll(filtered.map((e) => e.id));
+                      }
+                    }),
+          ),
+          Text(
+            'Tümünü Seç',
+            style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary(context)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final f in ApprovalFilter.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(
+                          '${f.label} (${filterApprovals(all, f).length})',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: _filter == f,
+                        onSelected: (_) => setState(() => _filter = f),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _confidenceBadge(PendingPriceApproval item) {
+    if (item.isNotFound) {
+      return const ErpStatusBadge(label: 'BULUNAMADI', color: AppColors.warningAmber, showDot: false);
+    }
+    if (item.isZeroOrError) {
+      return const ErpStatusBadge(label: 'HATALI', color: AppColors.dangerRed, showDot: false);
+    }
+    final score = item.confidenceScore;
+    final color = score == null
+        ? AppColors.textTertiary(context)
+        : (score >= 75
+            ? AppColors.successGreen
+            : (score >= 50 ? AppColors.warningAmber : AppColors.dangerRed));
+    return Tooltip(
+      message: [
+        if (item.rawMatchedTitle != null) 'Eşleşen ilan: ${item.rawMatchedTitle}',
+        if (item.sourceName != null) 'Kaynak: ${item.sourceName}',
+        if (item.vatIncluded == true) 'KDV dahil perakende fiyat',
+        if (item.isOutlier) 'Yüksek sapma (±%50): onayda açık teyit istenir',
+      ].join('\n'),
+      child: ErpStatusBadge(
+        label: '${score == null ? 'Güven -' : '%$score'}${item.isOutlier ? ' • SAPMA' : ''}',
+        color: item.isOutlier ? AppColors.dangerRed : color,
+        showDot: false,
+      ),
+    );
+  }
+
+  Future<void> _bulkApprove(List<PendingPriceApproval> items) async {
+    final chosen = items.where((e) => _selected.contains(e.id)).toList();
+    final approvable = chosen.where((e) => e.isApprovable).toList();
+    final skipped = chosen.length - approvable.length;
+    if (approvable.isEmpty) {
+      AppSnackBar.showWarning(
+        context,
+        'Seçilenler arasında onaylanabilir (fiyatı > 0 TL) öneri yok.',
+      );
+      return;
+    }
+    final outliers = approvable.where((e) => e.isOutlier).length;
+    bool confirmOutliers = false;
+    bool updateBuy = false;
+    bool updateSell = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dCtx, setD) => AlertDialog(
+          title: Text('${approvable.length} Öneriyi Onayla'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Piyasa fiyatı perakende referans olarak kaydedilir. '
+                'Alış ve satış fiyatı yalnız aşağıda işaretlerseniz değişir. '
+                'Her değişiklik fiyat geçmişine yazılır ve geri alınabilir.',
+                style: TextStyle(fontSize: 13),
+              ),
+              if (skipped > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '$skipped kayıt (Bulunamadı / 0 TL / Hatalı) onaya dahil edilmeyecek.',
+                  style: const TextStyle(fontSize: 12.5, color: AppColors.warningAmber),
+                ),
+              ],
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: updateBuy,
+                onChanged: (v) => setD(() => updateBuy = v ?? false),
+                title: const Text('Alış fiyatını da piyasa fiyatı yap', style: TextStyle(fontSize: 13)),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: updateSell,
+                onChanged: (v) => setD(() => updateSell = v ?? false),
+                title: const Text('Satış fiyatını piyasa fiyatı yap', style: TextStyle(fontSize: 13)),
+              ),
+              if (outliers > 0)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: confirmOutliers,
+                  onChanged: (v) => setD(() => confirmOutliers = v ?? false),
+                  title: Text(
+                    '$outliers öneride ±%50 üzeri sapma var; bunları da onaylıyorum',
+                    style: const TextStyle(fontSize: 13, color: AppColors.dangerRed),
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+            ElevatedButton(
+              onPressed: outliers > 0 && !confirmOutliers ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Onayla'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted || _actionBusy) return;
+    _actionBusy = true;
+    try {
+      final res = await ref.read(pendingApprovalsProvider.notifier).bulkApprove(
+            approvable.map((e) => e.id).toList(),
+            confirmOutliers: confirmOutliers,
+            updateBuyPrice: updateBuy,
+            updateSellPrice: updateSell,
+          );
+      if (mounted) {
+        setState(() => _selected.removeAll(approvable.map((e) => e.id)));
+        AppSnackBar.showSuccess(context, res['message']?.toString() ?? 'Onaylandı.');
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(context, 'Toplu onay yapılmadı: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+    } finally {
+      _actionBusy = false;
+    }
+  }
+
+  Future<void> _bulkDelete() async {
+    final ids = _selected.toList();
+    if (ids.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${ids.length} Kaydı Sil'),
+        content: const Text(
+          'Seçilen öneriler onay kuyruğundan silinecek. Parça fiyatları değişmez; '
+          'onaylanmış/reddedilmiş geçmiş korunur.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.dangerRed,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sil'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || _actionBusy) return;
+    _actionBusy = true;
+    try {
+      final res = await ref.read(pendingApprovalsProvider.notifier).bulkDelete(ids);
+      if (mounted) {
+        setState(_selected.clear);
+        AppSnackBar.showSuccess(context, res['message']?.toString() ?? 'Silindi.');
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(context, 'Silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+    } finally {
+      _actionBusy = false;
+    }
+  }
+
+  Widget? _actionBar(List<PendingPriceApproval> items) {
+    final count = items.where((e) => _selected.contains(e.id)).length;
+    if (count == 0) return null;
+    return SafeArea(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surface(context),
+          border: Border(top: BorderSide(color: AppColors.border(context))),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '$count kayıt seçildi',
+                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary(context)),
+              ),
+            ),
+            TextButton(onPressed: () => setState(_selected.clear), child: const Text('Seçimi Temizle')),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.dangerRed,
+                side: const BorderSide(color: AppColors.dangerRed),
+              ),
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Seçilenleri Sil'),
+              onPressed: _bulkDelete,
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.done_all_rounded, size: 18),
+              label: const Text('Seçilenleri Onayla'),
+              onPressed: () => _bulkApprove(items),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _handleTriggerAgent() async {
     if (isRunning) return;
     setState(() => isRunning = true);
@@ -281,8 +549,13 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
     final serverRunning = agentStatusAsync.value?.isRunning ?? false;
     final effectiveRunning = isRunning || serverRunning;
 
+    final allItems = approvalsAsync.value ?? const <PendingPriceApproval>[];
+    // Listeden düşen kayıtların seçimi temizlenir (onaylandı/silindi)
+    _selected.retainAll(allItems.map((e) => e.id));
+
     return Scaffold(
       backgroundColor: AppColors.bg(context),
+      bottomNavigationBar: _actionBar(allItems),
       appBar: AppBar(
         title: const Text('Fiyat Onay Masası'),
         actions: [
@@ -505,8 +778,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                     onRetry: () =>
                         ref.read(pendingApprovalsProvider.notifier).refresh(),
                   ),
-                  data: (items) {
-                    if (items.isEmpty) {
+                  data: (allRows) {
+                    if (allRows.isEmpty) {
                       return StateFeedbackWidget.empty(
                         icon: Icons.verified_outlined,
                         title: 'Bekleyen Onay Yok',
@@ -514,12 +787,33 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                             'Piyasa fiyatları tarandığında güvenlik duvarına takılan veya değişen ürünler burada listelenir.',
                       );
                     }
+                    final items = filterApprovals(allRows, _filter);
+                    final header = _filterBar(allRows, items);
+                    if (items.isEmpty) {
+                      return Column(
+                        children: [
+                          header,
+                          Expanded(
+                            child: StateFeedbackWidget.empty(
+                              icon: Icons.filter_alt_off_outlined,
+                              title: 'Bu filtrede kayıt yok',
+                              message: '"${_filter.label}" filtresine uyan öneri bulunmuyor.',
+                            ),
+                          ),
+                        ],
+                      );
+                    }
 
                     if (isDesktop) {
-                      return Padding(
+                      return Column(
+                        children: [
+                          header,
+                          Expanded(
+                            child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                         child: ErpDataTable<PendingPriceApproval>(
                           columns: const [
+                            ErpTableColumn(label: '', fixedWidth: 44),
                             ErpTableColumn(label: 'Parça Adı', flex: 3),
                             ErpTableColumn(label: 'OEM Kodu', flex: 2),
                             ErpTableColumn(label: 'Kaynak', flex: 2),
@@ -539,6 +833,11 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                               alignment: Alignment.centerRight,
                             ),
                             ErpTableColumn(
+                              label: 'Güven',
+                              fixedWidth: 120,
+                              alignment: Alignment.center,
+                            ),
+                            ErpTableColumn(
                               label: 'Karar',
                               fixedWidth: 175,
                               alignment: Alignment.centerRight,
@@ -546,10 +845,13 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                           ],
                           items: items,
                           rowBuilder: (context, item, _) {
-                            final isNotFound = item.status == 'NOT_FOUND' ||
-                                item.marketPrice <= 0;
+                            final isNotFound = !item.isApprovable;
                             final isIncrease = item.changePercentage >= 0;
                             return [
+                              Checkbox(
+                                value: _selected.contains(item.id),
+                                onChanged: (v) => _toggle(item.id, v),
+                              ),
                               Text(
                                 item.partName,
                                 maxLines: 1,
@@ -599,6 +901,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                         : AppColors.successGreen),
                                 showDot: false,
                               ),
+                              _confidenceBadge(item),
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -642,17 +945,23 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                             ];
                           },
                         ),
+                            ),
+                          ),
+                        ],
                       );
                     }
 
-                    return ListView.separated(
+                    return Column(
+                      children: [
+                        header,
+                        Expanded(
+                          child: ListView.separated(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       itemCount: items.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
                         final item = items[index];
-                        final isNotFound = item.status == 'NOT_FOUND' ||
-                            item.marketPrice <= 0;
+                        final isNotFound = !item.isApprovable;
                         final isIncrease = item.changePercentage >= 0;
 
                         return Container(
@@ -669,6 +978,10 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  Checkbox(
+                                    value: _selected.contains(item.id),
+                                    onChanged: (v) => _toggle(item.id, v),
+                                  ),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
@@ -690,6 +1003,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                             text: 'OEM: ${item.oemCode}',
                                           ),
                                         ],
+                                        const SizedBox(height: 4),
+                                        _confidenceBadge(item),
                                       ],
                                     ),
                                   ),
@@ -803,6 +1118,9 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                           ),
                         );
                       },
+                          ),
+                        ),
+                      ],
                     );
                   },
                 ),

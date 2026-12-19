@@ -28,10 +28,17 @@ class PendingApprovalsNotifier extends AsyncNotifier<List<PendingPriceApproval>>
   Future<List<PendingPriceApproval>> _fetchApprovals() async {
     Response response;
     try {
-      response = await dioClient.get('/api/pricing/pending-approvals');
+      // OPEN: geçerli öneriler + Bulunamadı + Hata (filtreler istemcide uygulanır)
+      response = await dioClient.get(
+        '/api/pricing/pending-approvals',
+        queryParameters: {'status_filter': 'OPEN'},
+      );
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        response = await dioClient.get('/pricing/pending-approvals');
+        response = await dioClient.get(
+          '/pricing/pending-approvals',
+          queryParameters: {'status_filter': 'OPEN'},
+        );
       } else {
         rethrow;
       }
@@ -81,6 +88,52 @@ class PendingApprovalsNotifier extends AsyncNotifier<List<PendingPriceApproval>>
     ref.invalidate(brandPartsProvider);
     ref.invalidate(criticalSparePartsProvider);
   }
+
+  Future<Map<String, dynamic>> _postBulk(
+    String action,
+    Map<String, dynamic> payload,
+  ) async {
+    Response response;
+    try {
+      response = await dioClient.post(
+        '/api/pricing/pending-approvals/$action',
+        data: payload,
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) {
+        response = await dioClient.post(
+          '/pricing/pending-approvals/$action',
+          data: payload,
+        );
+      } else {
+        rethrow;
+      }
+    }
+    await refresh();
+    ref.invalidate(sparePartsProvider);
+    final data = response.data;
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// Seçilenleri tek transaction ile onaylar (sunucu 0 TL ve açık onaysız sapmayı reddeder).
+  Future<Map<String, dynamic>> bulkApprove(
+    List<int> ids, {
+    bool confirmOutliers = false,
+    bool updateBuyPrice = false,
+    bool updateSellPrice = false,
+  }) =>
+      _postBulk('bulk-approve', {
+        'ids': ids,
+        'confirm_outliers': confirmOutliers,
+        'update_buy_price': updateBuyPrice,
+        'update_sell_price': updateSellPrice,
+      });
+
+  Future<Map<String, dynamic>> bulkReject(List<int> ids, {String? note}) =>
+      _postBulk('bulk-reject', {'ids': ids, 'note': note});
+
+  Future<Map<String, dynamic>> bulkDelete(List<int> ids) =>
+      _postBulk('bulk-delete', {'ids': ids});
 
   /// Ajanı tetikler ve arka plandaki tarama tamamlanana kadar durumu izler
   Future<String> triggerAgentRun({bool dryRun = false}) async {

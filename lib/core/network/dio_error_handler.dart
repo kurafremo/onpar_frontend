@@ -51,6 +51,21 @@ class DioErrorHandler {
               } else {
                 serverDetail = first.toString();
               }
+            } else if (rawDetail is Map && rawDetail['message'] != null) {
+              // Toplu işlem reddi: {"message": ..., "problems": [{"id", "reason"}]}
+              final issues = (rawDetail['problems'] ?? rawDetail['conflicts']);
+              final reasons = issues is List
+                  ? issues
+                      .whereType<Map>()
+                      .map((p) => p['reason']?.toString())
+                      .whereType<String>()
+                      .toSet()
+                      .take(3)
+                      .join('; ')
+                  : '';
+              serverDetail = reasons.isEmpty
+                  ? rawDetail['message'].toString()
+                  : '${rawDetail['message']} ($reasons)';
             } else if (rawDetail != null) {
               serverDetail = rawDetail.toString();
             }
