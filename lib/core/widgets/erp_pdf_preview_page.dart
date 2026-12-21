@@ -23,11 +23,15 @@ class ErpPdfPreviewPage extends ConsumerStatefulWidget {
   final String fileName;
   final Uint8List pdfBytes;
 
+  /// Araç çubuğunun üstünde gösterilen isteğe bağlı alan (ör. nüsha seçimi).
+  final Widget? header;
+
   const ErpPdfPreviewPage({
     super.key,
     required this.title,
     required this.fileName,
     required this.pdfBytes,
+    this.header,
   });
 
   static Future<void> show(
@@ -301,6 +305,13 @@ class _ErpPdfPreviewPageState extends ConsumerState<ErpPdfPreviewPage> {
       ),
       body: Column(
         children: [
+          if (widget.header != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              color: AppColors.surface(context),
+              child: widget.header,
+            ),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),

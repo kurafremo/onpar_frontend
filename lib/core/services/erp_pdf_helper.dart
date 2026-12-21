@@ -12,6 +12,31 @@ import '../utils/snackbar_utils.dart';
 import '../widgets/erp_pdf_preview_page.dart';
 import 'erp_pdf_fonts.dart';
 
+/// Toros servis formu nüshaları. `name` sunucudaki `variant` değeridir.
+enum TorosPdfVariant {
+  customer('Müşteri Çıktısı', 'Müşteri Çıktısı (Fiyatsız)', 'TOROS_MUSTERI_'),
+  owner('Patron Çıktısı', 'Patron Çıktısı (Maliyet & Tutarlı)', 'TOROS_PATRON_');
+
+  const TorosPdfVariant(this.shortLabel, this.label, this.filePrefix);
+  final String shortLabel;
+  final String label;
+  final String filePrefix;
+}
+
+class TorosPdfFile {
+  const TorosPdfFile(this.fileName, this.bytes);
+  final String fileName;
+  final Uint8List bytes;
+}
+
+class TorosPdfVariantUnsupported implements Exception {
+  const TorosPdfVariantUnsupported();
+
+  @override
+  String toString() =>
+      'Sunucu bu servis formu nüshasını desteklemiyor. Önce sunucuyu güncelleyin.';
+}
+
 /// On-Par & Toros Kurumsal ERP A4 PDF İndirme, Uygulama İçi Önizleme, Kaydetme & Yazdırma Servisi
 /// Çift Yazıcı Mimarisi (GÖREV 4):
 /// - A4 Belgeleri (Toros Servis Formu, OnPar Satış Fişi, Cari Ekstre, Stok Listesi) -> ErpPdfPreviewPage
@@ -26,34 +51,26 @@ class ErpPdfHelper {
     return rootNavigatorKey.currentState;
   }
 
-  /// TOROS TAMİRHANE SERVİS FORMU A4 PDF Önizleme
-  static Future<void> previewTorosWorkOrderPdf(
-    int workOrderId, {
-    BuildContext? context,
-  }) async {
-    final nav = _resolveNavigator(context);
+  /// Toros servis formunun istenen nüshasını indirir (önizleme: TorosServiceFormPage).
+  ///
+  /// Dosya adı sunucudan alınır ve nüshayla eşleşmesi şarttır: `variant` bilmeyen eski sunucu
+  /// fiyatlı formu döner; bu form "fiyatsız müşteri çıktısı" diye gösterilmemelidir.
+  static Future<TorosPdfFile> fetchTorosWorkOrderPdf(
+    int workOrderId,
+    TorosPdfVariant variant,
+  ) async {
     final response = await dioClient.get(
       '/api/toros/work-orders/$workOrderId/pdf',
+      queryParameters: {'variant': variant.name},
       options: Options(responseType: ResponseType.bytes),
     );
-    final pdfBytes = Uint8List.fromList(response.data);
-    if (nav != null && nav.mounted) {
-      await nav.push(
-        MaterialPageRoute(
-          builder: (_) => ErpPdfPreviewPage(
-            title: 'Toros Tamirhane Servis Formu',
-            fileName: 'TOROS_SERVIS_FORMU_$workOrderId.pdf',
-            pdfBytes: pdfBytes,
-          ),
-        ),
-      );
-      return;
+    final disposition = response.headers.value('content-disposition') ?? '';
+    final fileName =
+        RegExp(r'filename="?([^";]+)"?').firstMatch(disposition)?.group(1) ?? '';
+    if (!fileName.startsWith(variant.filePrefix)) {
+      throw const TorosPdfVariantUnsupported();
     }
-    await Printing.layoutPdf(
-      name: 'TOROS_SERVIS_FORMU_$workOrderId.pdf',
-      format: PdfPageFormat.a4,
-      onLayout: (_) async => pdfBytes,
-    );
+    return TorosPdfFile(fileName, Uint8List.fromList(response.data));
   }
 
   /// ONPAR YEDEK PARÇA SATIŞ FİŞİ A4 PDF Önizleme
@@ -277,16 +294,5 @@ class ErpPdfHelper {
         pdfBytes: bytes,
       );
     }
-  }
-
-  /// Sunucudaki statik PDF indirme linkini (/static/pdfs/...) döndürür.
-  static Future<String> getWorkOrderStaticPdfUrl(int workOrderId) async {
-    final response = await dioClient.get(
-      '/api/toros/work-orders/$workOrderId/pdf',
-      queryParameters: {'response_format': 'url'},
-    );
-    final data = Map<String, dynamic>.from(response.data as Map);
-    final relativeUrl = data['pdf_url']?.toString() ?? '';
-    return '${dioClient.options.baseUrl}$relativeUrl';
   }
 }

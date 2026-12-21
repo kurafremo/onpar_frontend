@@ -5,7 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/dio_error_handler.dart';
-import '../../../core/services/erp_pdf_helper.dart';
+import '../../../core/services/erp_pdf_helper.dart' show TorosPdfVariant;
 import '../../../core/services/hardware_barcode_service.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/utils/erp_discount.dart';
@@ -21,13 +21,14 @@ import '../../spare_parts/views/sales_ledger_page.dart';
 import '../models/work_order_model.dart';
 import '../providers/toros_provider.dart';
 import 'toros_customer_detail_page.dart';
+import 'toros_service_form_page.dart';
 import 'toros_vehicle_detail_page.dart';
 import 'work_order_edit_actions.dart';
 import '../../spare_parts/providers/auth_provider.dart';
 
 /// Faz 5: Toros İş Emri Yönetim Ekranı (WorkOrderDetailPage)
 /// - GÖREV 1: Durum Stepper & Dropdown (PUT /api/toros/work-orders/{id}/status), Parça & İşçilik Ekleme, ListView ve Formatlı (₺) total_cost
-/// - GÖREV 2: AppBar Sağ Üst 'Yazdır' İkonu -> ErpPdfHelper.previewTorosWorkOrderPdf(workOrderId)
+/// - GÖREV 2: AppBar Sağ Üst 'Yazdır' İkonu -> TorosServiceFormPage (müşteri / patron nüshası)
 /// - GÖREV 3: AWAITING_PAYMENT Durumunda 'Tahsilat Yap' Checkout Modal -> Ayrıştırılmış Toros & OnPar Borçları ve Çapraz Tahsilat (Virman)
 class WorkOrderDetailPage extends ConsumerStatefulWidget {
   final int workOrderId;
@@ -40,7 +41,6 @@ class WorkOrderDetailPage extends ConsumerStatefulWidget {
 }
 
 class _WorkOrderDetailPageState extends ConsumerState<WorkOrderDetailPage> {
-  bool _isGeneratingPdf = false;
   bool _isUpdatingStatus = false;
 
   /// Durum açılır listesini sunucudaki gerçek duruma sıfırlamak için (onay iptal edilirse eski değer görünsün).
@@ -242,25 +242,17 @@ class _WorkOrderDetailPageState extends ConsumerState<WorkOrderDetailPage> {
   }
 
   // ===========================================================================
-  // GÖREV 2: SERVİS FORMU PDF YAZDIRMA (ErpPdfHelper.previewTorosWorkOrderPdf)
+  // GÖREV 2: SERVİS FORMU PDF YAZDIRMA (TorosServiceFormPage)
   // ===========================================================================
-  Future<void> _handlePrintPdf(int workOrderId) async {
-    setState(() => _isGeneratingPdf = true);
-    try {
-      await ErpPdfHelper.previewTorosWorkOrderPdf(
-        workOrderId,
-        context: context,
-      );
-    } catch (e) {
-      if (mounted) {
-        AppSnackBar.showError(
-          context,
-          'Servis formu PDF oluşturulamadı: ${DioErrorHandler.getErrorMessage(e)}',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isGeneratingPdf = false);
-    }
+  void _openServiceForm([TorosPdfVariant variant = TorosPdfVariant.customer]) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TorosServiceFormPage(
+          workOrderId: widget.workOrderId,
+          initialVariant: variant,
+        ),
+      ),
+    );
   }
 
   // --- WHATSAPP İLE FATURA / ÖZET PAYLAŞ ---
@@ -1592,25 +1584,14 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
       appBar: AppBar(
         title: const Text('İş Emri Detay & Yönetim'),
         actions: [
-          // GÖREV 2: Sağ Üst Köşe 'Yazdır' (Print) İkonu -> ErpPdfHelper.previewTorosWorkOrderPdf(workOrderId)
+          // GÖREV 2: Sağ Üst Köşe 'Yazdır' İkonu -> müşteri nüshası (nüsha önizlemede değiştirilebilir)
           IconButton(
-            icon: _isGeneratingPdf
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.energeticOrange,
-                    ),
-                  )
-                : const Icon(
-                    Icons.print_rounded,
-                    color: AppColors.energeticOrange,
-                  ),
+            icon: const Icon(
+              Icons.print_rounded,
+              color: AppColors.energeticOrange,
+            ),
             tooltip: 'Servis Formu Yazdır (PDF)',
-            onPressed: _isGeneratingPdf
-                ? null
-                : () => _handlePrintPdf(widget.workOrderId),
+            onPressed: _openServiceForm,
           ),
           orderAsync.maybeWhen(
             data: (order) => PopupMenuButton<String>(
@@ -2467,20 +2448,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                   const SizedBox(height: 10),
                 ],
 
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: OutlinedButton.icon(
-                    onPressed: _isGeneratingPdf
-                        ? null
-                        : () => _handlePrintPdf(order.id),
-                    icon: const Icon(Icons.print_outlined, size: 18),
-                    label: const Text(
-                      'TOROS TAMİRHANE SERVİS FORMU (PDF YAZDIR)',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
+                TorosServiceFormButtons(onSelected: _openServiceForm),
                 const SizedBox(height: 30),
                   ],
                 ),
