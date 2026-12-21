@@ -474,7 +474,7 @@ class _TorosCustomerDetailPageState
                 const SizedBox(height: 14),
                 onparAsync.when(
                   loading: () => const LinearProgressIndicator(),
-                  error: (e, _) => Text('OnPar carileri alınamadı: $e'),
+                  error: (e, _) => Text('OnPar carileri alınamadı: ${DioErrorHandler.getErrorMessage(e)}'),
                   data: (onparList) => DropdownButtonFormField<int?>(
                     initialValue: onparList.any((c) => c.id == selectedOnparId)
                         ? selectedOnparId
@@ -536,7 +536,7 @@ class _TorosCustomerDetailPageState
                               if (mounted) {
                                 AppSnackBar.showError(
                                   this.context,
-                                  'Güncellenemedi: $e',
+                                  'Güncellenemedi: ${DioErrorHandler.getErrorMessage(e)}',
                                 );
                               }
                             } finally {

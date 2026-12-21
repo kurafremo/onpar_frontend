@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/constants/constants.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../../../core/utils/snackbar_utils.dart';
@@ -446,8 +447,10 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
     }
   }
 
-  InputDecoration _dec(String label, IconData icon) => InputDecoration(
+  InputDecoration _dec(String label, IconData icon, {String? helper}) => InputDecoration(
     labelText: label,
+    helperText: helper,
+    helperMaxLines: 2,
     prefixIcon: Icon(icon, size: 18),
     isDense: true,
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -515,6 +518,7 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
                   decoration: _dec(
                     'Müşteri Şikayeti',
                     Icons.report_problem_outlined,
+                    helper: kCustomerNoteWarning,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -525,6 +529,7 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
                   decoration: _dec(
                     'Usta Teşhisi / Yapılan İşlem',
                     Icons.build_outlined,
+                    helper: kCustomerNoteWarning,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -639,6 +644,7 @@ class _WorkOrderEditDialogState extends ConsumerState<_WorkOrderEditDialog> {
                   decoration: _dec(
                     'Kabul Notu / Emanetler',
                     Icons.inventory_2_outlined,
+                    helper: kCustomerNoteWarning,
                   ),
                 ),
                 const SizedBox(height: 12),

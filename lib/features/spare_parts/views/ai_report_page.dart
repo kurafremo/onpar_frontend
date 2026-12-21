@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import '../../../core/network/dio_error_handler.dart';
 import '../../../core/services/erp_pdf_fonts.dart';
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -332,7 +333,7 @@ class _AiReportPageState extends ConsumerState<AiReportPage> {
       }
     } catch (e) {
       if (mounted) {
-        AppSnackBar.showError(context, 'Hata oluştu: $e');
+        AppSnackBar.showError(context, 'Hata oluştu: ${DioErrorHandler.getErrorMessage(e)}');
       }
     } finally {
       if (mounted) setState(() => _isGeneratingPdf = false);

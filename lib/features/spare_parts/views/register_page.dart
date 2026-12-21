@@ -62,11 +62,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
       }
     } on DioException catch (e) {
       if (mounted) {
-        final errorMessage =
-            e.response?.data is Map && e.response?.data['detail'] != null
-                ? e.response?.data['detail']
-                : 'Kayıt sırasında bir hata oluştu (${e.response?.statusCode ?? "Ağ Hatası"})';
-        AppSnackBar.showError(context, errorMessage.toString());
+        AppSnackBar.showError(context, DioErrorHandler.getErrorMessage(e));
       }
     } catch (e) {
       if (mounted) {

@@ -58,6 +58,7 @@ class DioClient {
   static const List<String> _backgroundPaths = [
     '/pricing/agent/status',
     '/app/version',
+    '/system/version',
     '/health',
     '/notifications/register-device',
   ];
@@ -241,15 +242,9 @@ class DioClient {
 
           // 2. 403 Forbidden
           if (statusCode == 403) {
-            String forbiddenMsg =
-                'Bu işlemi yapmak için yetkiniz bulunmuyor.';
-            final responseData = e.response?.data;
-            if (responseData is Map<String, dynamic> &&
-                responseData.containsKey('detail')) {
-              forbiddenMsg = responseData['detail'].toString();
+            if (notify) {
+              AppSnackBar.showWarning(null, DioErrorHandler.getErrorMessage(e));
             }
-
-            if (notify) AppSnackBar.showWarning(null, forbiddenMsg);
             return handler.next(e);
           }
 
@@ -327,7 +322,9 @@ class DioClient {
         path == '/health' ||
         path == '/api/health' ||
         path == '/app/version' ||
-        path == '/api/app/version';
+        path == '/api/app/version' ||
+        path == '/system/version' ||
+        path == '/api/system/version';
   }
 
   Future<bool> _refreshToken() async {

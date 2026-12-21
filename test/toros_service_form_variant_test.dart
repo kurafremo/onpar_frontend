@@ -34,7 +34,7 @@ class _PdfAdapter implements HttpClientAdapter {
     variants.add(variant);
     if (failOwner && variant == 'owner') return ResponseBody.fromString('{}', 403);
     final prefix = variant == 'owner' ? 'TOROS_PATRON' : 'TOROS_MUSTERI';
-    final name = fixedFileName ?? '${prefix}_TOROS-2026-0007.pdf';
+    final name = fixedFileName ?? '${prefix}_2026-0007.pdf';
     return ResponseBody.fromBytes(
       [0x25, 0x50, 0x44, 0x46],
       200,
@@ -100,8 +100,8 @@ void main() {
       final owner = await ErpPdfHelper.fetchTorosWorkOrderPdf(7, TorosPdfVariant.owner);
 
       expect(adapter.variants, ['customer', 'owner']);
-      expect(customer.fileName, 'TOROS_MUSTERI_TOROS-2026-0007.pdf');
-      expect(owner.fileName, 'TOROS_PATRON_TOROS-2026-0007.pdf');
+      expect(customer.fileName, 'TOROS_MUSTERI_2026-0007.pdf');
+      expect(owner.fileName, 'TOROS_PATRON_2026-0007.pdf');
       expect(customer.bytes, isNotEmpty);
     });
 
@@ -124,7 +124,7 @@ void main() {
 
       expect(adapter.variants, ['customer']);
       expect(find.text('Toros Servis Formu — Müşteri Çıktısı'), findsOneWidget);
-      expect(find.textContaining('TOROS_MUSTERI_TOROS-2026-0007.pdf'), findsOneWidget);
+      expect(find.textContaining('TOROS_MUSTERI_2026-0007.pdf'), findsOneWidget);
       expect(find.text('A4 Yazdır (Yazıcı Seç)'), findsOneWidget);
       expect(find.text('PDF Olarak Kaydet'), findsOneWidget);
       expect(find.text('Aç / Paylaş'), findsOneWidget);
@@ -133,7 +133,7 @@ void main() {
       await settle(tester);
       expect(adapter.variants, ['customer', 'owner']);
       expect(find.text('Toros Servis Formu — Patron Çıktısı'), findsOneWidget);
-      expect(find.textContaining('TOROS_PATRON_TOROS-2026-0007.pdf'), findsOneWidget);
+      expect(find.textContaining('TOROS_PATRON_2026-0007.pdf'), findsOneWidget);
       expect(find.textContaining('TOROS_MUSTERI'), findsNothing);
       expect(find.text('PDF Olarak Kaydet'), findsOneWidget);
     });
@@ -148,7 +148,7 @@ void main() {
       await settle(tester);
       expect(find.text(_ownerLabel), findsNothing);
       expect(adapter.variants, ['customer']);
-      expect(find.textContaining('TOROS_MUSTERI_TOROS-2026-0007.pdf'), findsOneWidget);
+      expect(find.textContaining('TOROS_MUSTERI_2026-0007.pdf'), findsOneWidget);
     });
 
     testWidgets('patron nüshası alınamazsa müşteri nüshası ekranda kalır', (tester) async {

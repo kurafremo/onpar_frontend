@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../core/constants/constants.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/dio_error_handler.dart';
 import '../../../core/services/erp_pdf_helper.dart' show TorosPdfVariant;
@@ -554,6 +555,8 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
               controller: descController,
               decoration: const InputDecoration(
                 labelText: 'İşçilik Açıklaması (Örn: Ön Takım & Fren Bakımı)',
+                helperText: kCustomerNoteWarning,
+                helperMaxLines: 2,
                 border: OutlineInputBorder(),
               ),
             ),

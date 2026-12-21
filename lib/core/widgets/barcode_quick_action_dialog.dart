@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../constants/constants.dart';
 import '../../features/executive/providers/executive_provider.dart';
 import '../../features/spare_parts/models/spare_part_model.dart';
 import '../../features/spare_parts/providers/auth_provider.dart';
@@ -1412,6 +1413,8 @@ class _QuickTransferToWorkOrderDialogState
                         controller: _descController,
                         decoration: const InputDecoration(
                           labelText: 'Parça Kalem Açıklaması',
+                          helperText: kCustomerNoteWarning,
+                          helperMaxLines: 2,
                           prefixIcon:
                               Icon(Icons.inventory_2_outlined, size: 18),
                         ),

@@ -501,7 +501,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           if (mounted) {
                             AppSnackBar.showError(
                               context,
-                              e.toString().replaceFirst('Exception: ', ''),
+                              DioErrorHandler.getErrorMessage(e),
                             );
                           }
                         }
@@ -1104,9 +1104,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       subtitle: updateInfoAsync.maybeWhen(
                         data: (info) {
-                          if (info != null && info.hasUpdate) {
+                          if (info == null) {
                             return Text(
-                              'Kurulu: v$kCurrentAppVersion • Yeni Sürüm Mevcut: v${info.latestVersion}',
+                              'Kurulu: v$kCurrentAppVersion • Sürüm kontrolü yapılamadı',
+                              style: ErpTheme.tabular(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: AppColors.textSecondary(context),
+                              ),
+                            );
+                          }
+                          if (info.needsUpdate) {
+                            return Text(
+                              'Kurulu: v$kCurrentAppVersion • Yeni Sürüm Mevcut: v${info.targetVersion}',
                               style: ErpTheme.tabular(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -1149,10 +1159,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   final info = await ref
                                       .read(appUpdateInfoProvider.future);
                                   if (!context.mounted) return;
-                                  if (info != null && info.hasUpdate) {
+                                  if (info == null) {
                                     AppSnackBar.showWarning(
                                       context,
-                                      'Yeni sürüm bulundu: v${info.latestVersion}. Üst bildirim bandından indirebilirsiniz.',
+                                      'Sunucuya ulaşılamadı, sürüm kontrolü yapılamadı.',
+                                    );
+                                  } else if (info.needsUpdate) {
+                                    AppSnackBar.showWarning(
+                                      context,
+                                      'Yeni sürüm bulundu: v${info.targetVersion}. Üst bildirim bandından indirebilirsiniz.',
                                     );
                                   } else {
                                     AppSnackBar.showSuccess(

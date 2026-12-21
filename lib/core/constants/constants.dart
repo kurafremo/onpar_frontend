@@ -8,3 +8,7 @@ class ApiConstants {
 
   // Android emülatöründe yerel backend: --dart-define=API_BASE_URL=http://10.0.2.2:8000
 }
+
+/// Müşteri servis formunda (fiyatsız nüsha) görünen serbest metin alanlarının ipucu.
+const String kCustomerNoteWarning =
+    'Bu nota fiyat veya tutar yazmayın; müşteri çıktısında görünebilir.';

@@ -253,7 +253,7 @@ class SparePartRepository {
       }
       throw Exception('Parçalar çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Parçalar işlenemedi: $e');
+      throw Exception('Parçalar işlenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -280,7 +280,7 @@ class SparePartRepository {
       }
       throw Exception('Satış geçmişi çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Satış verisi işlenemedi: $e');
+      throw Exception('Satış verisi işlenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -299,7 +299,7 @@ class SparePartRepository {
       }
       throw Exception('Marka özeti alınamadı: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Marka verisi işlenemedi: $e');
+      throw Exception('Marka verisi işlenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 

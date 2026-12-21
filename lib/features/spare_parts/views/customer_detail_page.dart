@@ -497,7 +497,7 @@ class _CustomerDetailPageState extends ConsumerState<CustomerDetailPage> {
                                     if (context.mounted) {
                                       AppSnackBar.showError(
                                         context,
-                                        'Hata: $e',
+                                        'Hata: ${DioErrorHandler.getErrorMessage(e)}',
                                       );
                                     }
                                   } finally {

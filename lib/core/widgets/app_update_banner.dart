@@ -36,13 +36,15 @@ class AppUpdateBanner extends ConsumerWidget {
     final dismissed = ref.watch(appUpdateDismissedProvider);
     final info = updateAsync.value;
 
-    final showBanner = info != null && info.hasUpdate && !dismissed;
+    // Zorunlu güncelleme uyarısı kapatılamaz; isteğe bağlı olan "Daha Sonra" ile gizlenir.
+    final showBanner =
+        info != null && (info.isMandatory || (info.hasUpdate && !dismissed));
 
     return Column(
       children: [
         if (showBanner)
           Material(
-            color: AppColors.corporateNavy,
+            color: info.isMandatory ? AppColors.dangerRed : AppColors.corporateNavy,
             child: SafeArea(
               bottom: false,
               child: Container(
@@ -54,16 +56,18 @@ class AppUpdateBanner extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.system_update_alt_rounded,
-                      color: AppColors.energeticOrange,
+                    Icon(
+                      info.isMandatory
+                          ? Icons.warning_amber_rounded
+                          : Icons.system_update_alt_rounded,
+                      color: info.isMandatory ? Colors.white : AppColors.energeticOrange,
                       size: 16,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Yeni Sürüm Mevcut (v${info.latestVersion})${info.releaseNotes.isNotEmpty ? ' • ${info.releaseNotes}' : ''}',
-                        maxLines: 1,
+                        info.bannerMessage,
+                        maxLines: info.isMandatory ? 3 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: ErpTheme.tabular(
                           color: Colors.white,

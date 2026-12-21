@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 
+import '../network/dio_error_handler.dart';
 import '../../features/spare_parts/models/spare_part_model.dart';
 import '../../features/spare_parts/providers/spare_part_provider.dart';
 import '../constants/app_colors.dart';
@@ -241,7 +242,7 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
       }
     } catch (e) {
       if (mounted) {
-        AppSnackBar.showError(context, 'Barkod üretilemedi: $e');
+        AppSnackBar.showError(context, 'Barkod üretilemedi: ${DioErrorHandler.getErrorMessage(e)}');
       }
     } finally {
       if (mounted) setState(() => _isGeneratingBarcode = false);

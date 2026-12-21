@@ -1,9 +1,15 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../network/dio_client.dart';
+import '../network/dio_error_handler.dart';
+import '../utils/snackbar_utils.dart';
 
 /// Mevcut uygulama sürümü (pubspec.yaml ile senkronize)
 const String kCurrentAppVersion = '4.7.0';
+
+/// Bu istemcinin bildiği en yüksek sunucu sözleşme sürümü (backend: settings.API_VERSION).
+const int kSupportedApiVersion = 1;
 
 class AppUpdateInfo {
   final String currentVersion;
@@ -23,6 +29,44 @@ class AppUpdateInfo {
     required this.hasUpdate,
     required this.isMandatory,
   });
+
+  /// `/api/system/version` yanıtını, eski sunucuda `/api/app/version` yanıtını okur.
+  factory AppUpdateInfo.fromServer(
+    Map<String, dynamic> data, {
+    String currentVersion = kCurrentAppVersion,
+  }) {
+    String read(String key, String oldKey, String fallback) =>
+        (data[key] ?? data[oldKey] ?? fallback).toString().trim();
+
+    final latest = read('latest_client_version', 'latest_version', currentVersion);
+    final minSupported = read('min_client_version', 'min_supported_version', '1.0.0');
+    final apiVersion = int.tryParse('${data['api_version']}') ?? kSupportedApiVersion;
+    return AppUpdateInfo(
+      currentVersion: currentVersion,
+      latestVersion: latest,
+      minSupportedVersion: minSupported,
+      releaseNotes: (data['release_notes'] ?? '').toString().trim(),
+      downloadUrl: (data['download_url'] ?? '').toString().trim(),
+      hasUpdate: isNewerVersion(currentVersion, latest),
+      isMandatory: isNewerVersion(currentVersion, minSupported) ||
+          apiVersion > kSupportedApiVersion,
+    );
+  }
+
+  bool get needsUpdate => hasUpdate || isMandatory;
+
+  /// Kurulması gereken sürüm: en yeni ile asgari sürümün büyüğü.
+  String get targetVersion =>
+      isNewerVersion(latestVersion, minSupportedVersion) ? minSupportedVersion : latestVersion;
+
+  String get bannerMessage {
+    if (isMandatory) {
+      final target = isNewerVersion(currentVersion, targetVersion) ? ' (v$targetVersion)' : '';
+      return 'Güncelleme gerekli: Kurulu sürüm (v$currentVersion) sunucuyla uyumlu değil. '
+          'Bazı işlemler hatalı çalışabilir; lütfen yeni sürümü$target kurun.';
+    }
+    return 'Yeni Sürüm Mevcut (v$latestVersion)${releaseNotes.isNotEmpty ? ' • $releaseNotes' : ''}';
+  }
 
   /// Semver karşılaştırma: remote > local ise true döner
   static bool isNewerVersion(String local, String remote) {
@@ -59,34 +103,33 @@ final appUpdateDismissedProvider =
   AppUpdateDismissedNotifier.new,
 );
 
-/// Sunucudaki GET /api/app/version ucunu sessizce kontrol eder.
-/// Ağ hatası veya sunucu kapalıysa uygulamayı asla bölmez, null döner.
+/// Yeni sunucuda `/api/system/version`; bu ucu tanımayan eski sunucuda `/api/app/version`.
+Future<Response<dynamic>> _requestVersion() async {
+  try {
+    return await dioClient.get('/api/system/version');
+  } on DioException catch (e) {
+    if (e.response?.statusCode != 404) rethrow;
+    return dioClient.get('/api/app/version');
+  }
+}
+
+/// Açılışta istemci-sunucu sürüm uyumunu kontrol eder.
+/// Hata uygulamayı asla durdurmaz: sunucuya ulaşılamıyorsa uyarı gösterilir ve null döner.
 final appUpdateInfoProvider = FutureProvider<AppUpdateInfo?>((ref) async {
   try {
-    final resp = await dioClient.get('/api/app/version');
-    if (resp.statusCode == 200 && resp.data is Map) {
-      final data = Map<String, dynamic>.from(resp.data as Map);
-      final latest = (data['latest_version'] ?? kCurrentAppVersion).toString().trim();
-      final minSupported = (data['min_supported_version'] ?? '1.0.0').toString().trim();
-      final notes = (data['release_notes'] ?? '').toString().trim();
-      final url = (data['download_url'] ?? '').toString().trim();
-
-      final hasUpdate = AppUpdateInfo.isNewerVersion(kCurrentAppVersion, latest);
-      final isMandatory = AppUpdateInfo.isNewerVersion(kCurrentAppVersion, minSupported);
-
-      return AppUpdateInfo(
-        currentVersion: kCurrentAppVersion,
-        latestVersion: latest,
-        minSupportedVersion: minSupported,
-        releaseNotes: notes,
-        downloadUrl: url,
-        hasUpdate: hasUpdate,
-        isMandatory: isMandatory,
-      );
+    final resp = await _requestVersion();
+    if (resp.data is Map) {
+      return AppUpdateInfo.fromServer(Map<String, dynamic>.from(resp.data as Map));
     }
   } catch (e) {
     if (kDebugMode) {
       debugPrint('[UpdateChecker] Sürüm kontrolü atlandı: $e');
+    }
+    if (DioErrorHandler.isConnectionError(e)) {
+      AppSnackBar.showOffline(
+        null,
+        'Sunucuya ulaşılamıyor. İnternet veya VPN bağlantınızı kontrol edin.',
+      );
     }
   }
   return null;

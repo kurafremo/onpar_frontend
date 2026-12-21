@@ -31,6 +31,9 @@ test/                                widget + birim testleri
 - Odaklı `TextField` varken barkod servisi tuşları yutmaz; alan kendi `onSubmitted` (Enter) ile işlem yapar.
 - Para gösterimi: `NumberFormat.currency(locale: 'tr_TR', symbol: '₺')`. Model alanları `double` (backend `float` döner); toplamları kuruş bazında yuvarla.
 - Plaka girişi: büyük harfe zorla, gösterimde boşluklu (`34 ABC 123`), API'ye boşluksuz gönder.
+- Sunucu hatası kullanıcıya `DioErrorHandler.getErrorMessage(e)` ile gösterilir; ham `$e` yazma.
+- Müşteri servis formuna yansıyan serbest metin alanına `helperText: kCustomerNoteWarning` ekle.
+- Sürüm: `kCurrentAppVersion` (app_update_service.dart), `pubspec.yaml` ve `.iss` birlikte artırılır; açılışta `/api/system/version` ile karşılaştırılır.
 - `print`/`debugPrint` dışında log kütüphanesi yok; `avoid_print` açık, `debugPrint` kullan.
 
 ## Win32 C++ donanım kanalı kuralları

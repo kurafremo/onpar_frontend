@@ -94,7 +94,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Tedarikçi eklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Ağ hatası: $e');
+      throw Exception('Ağ hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -116,7 +116,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Güncelleme hatası: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Ağ hatası: $e');
+      throw Exception('Ağ hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -135,7 +135,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Silme işlemi başarısız: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Ağ hatası: $e');
+      throw Exception('Ağ hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -177,7 +177,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Hareket kaydedilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('İşlem hatası: $e');
+      throw Exception('İşlem hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -198,7 +198,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Hesap ekstresi yüklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Ekstre hatası: $e');
+      throw Exception('Ekstre hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -220,7 +220,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Tedarikçi parçaları yüklenemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Parça sorgulama hatası: $e');
+      throw Exception('Parça sorgulama hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 
@@ -260,7 +260,7 @@ class SupplierRepository {
     } on DioException catch (e) {
       throw Exception('Mal kabulü kaydedilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {
-      throw Exception('Mal kabul hatası: $e');
+      throw Exception('Mal kabul hatası: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 }

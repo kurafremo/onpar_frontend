@@ -24,7 +24,7 @@ class CustomerRepository {
       final list = (response.data is List) ? response.data as List : [];
       return list.map((e) => Customer.fromJson(Map<String, dynamic>.from(e))).toList();
     } catch (e) {
-      throw Exception('Müşteriler çekilemedi: $e');
+      throw Exception('Müşteriler çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     }
   }
 

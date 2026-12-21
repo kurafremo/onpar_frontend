@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 /// Dio ve Ağ Hatalarını Yöneten Kurumsal Hata Dönüştürücü
 class DioErrorHandler {
@@ -132,6 +133,11 @@ class DioErrorHandler {
     }
 
     String msg = error.toString();
+    final technical = _technicalMessage(error, msg);
+    if (technical != null) {
+      if (kDebugMode) debugPrint('[HATA] $msg');
+      return technical;
+    }
     msg = msg.replaceAll(RegExp(r'^Exception:\s*'), '');
     msg = msg.replaceAll(RegExp(r'^API Hatası:\s*'), '');
     if (msg.contains('DioException') || msg.contains('bad response')) {
@@ -147,6 +153,25 @@ class DioErrorHandler {
       return 'Sunucuyla iletişim kurulurken bir hata oluştu.';
     }
     return msg.trim();
+  }
+
+  /// Dart/işletim sistemi kaynaklı İngilizce hata metninin Türkçe karşılığı; kullanıcıya yönelik
+  /// yazılmış mesajlarda (Exception('...') vb.) null döner.
+  static String? _technicalMessage(dynamic error, String text) {
+    if (text.contains('SocketException') || text.contains('HandshakeException')) {
+      return 'Ağ bağlantısı koptu. İnternetinizi veya VPN durumunu kontrol edin.';
+    }
+    if (text.contains('TimeoutException')) {
+      return 'Sunucu zamanında yanıt vermedi. Lütfen tekrar deneyin.';
+    }
+    if (error is TypeError ||
+        error is NoSuchMethodError ||
+        error is RangeError ||
+        text.contains('is not a subtype of') ||
+        text.contains('NoSuchMethodError')) {
+      return 'Sunucudan gelen veri işlenemedi. Tekrarlarsa yöneticinize bildirin.';
+    }
+    return null;
   }
 
   /// Hatanın HTTP 404 Not Found kaynaklı olup olmadığını tespit eder

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../network/dio_error_handler.dart';
 import '../../features/spare_parts/models/spare_part_model.dart';
 import '../../features/spare_parts/providers/auth_provider.dart';
 import '../../features/spare_parts/providers/cart_provider.dart';
@@ -134,7 +135,7 @@ class _GlobalBarcodeListenerWidgetState
       return const BarcodeLookupResult.timeout();
     } catch (e) {
       debugPrint('[GlobalBarcodeListener] Sunucu barkod sorgu hatası: $e');
-      return BarcodeLookupResult.error(e.toString());
+      return BarcodeLookupResult.error(DioErrorHandler.getErrorMessage(e));
     }
   }
 

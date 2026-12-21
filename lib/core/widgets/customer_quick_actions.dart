@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../network/dio_error_handler.dart';
 import '../constants/app_colors.dart';
 
 /// Cari / servis müşterisi liste satırları için ortak hızlı Düzenle formu alanları.
@@ -152,7 +153,7 @@ Future<bool> showCustomerQuickEditDialog(
                     } catch (e) {
                       setState(() {
                         saving = false;
-                        error = e.toString().replaceFirst('Exception: ', '');
+                        error = DioErrorHandler.getErrorMessage(e);
                       });
                     }
                   },

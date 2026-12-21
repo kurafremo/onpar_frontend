@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/constants/constants.dart';
 import '../../../core/utils/turkish_text.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
@@ -663,7 +664,7 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
                                 if (mounted) {
                                   AppSnackBar.showError(
                                     this.context,
-                                    'Müşteri oluşturulamadı: $e',
+                                    'Müşteri oluşturulamadı: ${DioErrorHandler.getErrorMessage(e)}',
                                   );
                                 }
                               } finally {
@@ -784,7 +785,7 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
       }
     } catch (e) {
       if (mounted) {
-        AppSnackBar.showError(context, 'İş emri oluşturulamadı: $e');
+        AppSnackBar.showError(context, 'İş emri oluşturulamadı: ${DioErrorHandler.getErrorMessage(e)}');
       }
     } finally {
       if (mounted) {
@@ -886,10 +887,13 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
     String? hint,
     IconData? icon,
     String? suffix,
+    String? helper,
   }) {
     return InputDecoration(
       labelText: label,
       hintText: hint,
+      helperText: helper,
+      helperMaxLines: 2,
       prefixIcon: icon != null ? Icon(icon, size: 18) : null,
       suffixText: suffix,
     );
@@ -1481,7 +1485,9 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
                 child: Theme(
                   data: Theme.of(context)
                       .copyWith(dividerColor: Colors.transparent),
-                  child: ExpansionTile(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ExpansionTile(
                     tilePadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 4,
@@ -1787,9 +1793,11 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
                         decoration: _inputDec(
                           'Kabul / Hasar Notu',
                           hint: 'Kaporta çizik, emanet eşya notu...',
+                          helper: kCustomerNoteWarning,
                         ),
                       ),
                     ],
+                  ),
                   ),
                 ),
               ),
@@ -1807,6 +1815,7 @@ class _NewWorkOrderPageState extends ConsumerState<NewWorkOrderPage> {
                     'Şikayet / Talep',
                     hint:
                         'Müşterinin belirttiği arıza, bakım talebi veya ses şikayetleri...',
+                    helper: kCustomerNoteWarning,
                   ),
                 ),
               ),

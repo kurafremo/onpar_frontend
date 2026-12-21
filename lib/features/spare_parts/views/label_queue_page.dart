@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/dio_error_handler.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/hardware_barcode_service.dart';
 import '../../../core/services/hardware_feedback.dart';
@@ -85,7 +86,7 @@ class _LabelQueuePageState extends ConsumerState<LabelQueuePage> {
       return;
     } catch (e) {
       HardwareFeedback.error();
-      if (mounted) AppSnackBar.showError(context, 'Barkod sorgulanamadı: $e');
+      if (mounted) AppSnackBar.showError(context, 'Barkod sorgulanamadı: ${DioErrorHandler.getErrorMessage(e)}');
       return;
     }
     if (!mounted) return;
