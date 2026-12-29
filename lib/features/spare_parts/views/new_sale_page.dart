@@ -11,7 +11,6 @@ import '../providers/cart_provider.dart';
 import '../repositories/spare_part_repository.dart';
 import '../repositories/erp_admin_repository.dart';
 import '../../../core/utils/erp_discount.dart';
-import 'sales_ledger_page.dart' show dailyLedgerSalesProvider;
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/unregistered_barcode_sheet.dart';
 import '../../../core/services/hardware_barcode_service.dart';
@@ -707,138 +706,141 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.accentBlue.withValues(alpha: 0.25)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Genel İndirim / Anlaşılan Tutar  •  Ara Toplam ${_currencyFormat.format(_totalPrice)}',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-          ),
-          const SizedBox(height: 8),
-          SegmentedButton<DiscountMode>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: DiscountMode.percent, label: Text('A) %')),
-              ButtonSegment(value: DiscountMode.amount, label: Text('B) ₺')),
-              ButtonSegment(value: DiscountMode.finalTotal, label: Text('C) Son Tutar')),
-            ],
-            selected: {_cartDiscountMode},
-            onSelectionChanged: (s) => setDialogState(() => _cartDiscountMode = s.first),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _cartDiscountCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              isDense: true,
-              labelText: _cartDiscountMode == DiscountMode.percent
-                  ? 'İndirim Oranı (%)'
-                  : _cartDiscountMode == DiscountMode.amount
-                      ? 'İndirim Tutarı (₺)'
-                      : 'Anlaşılan Son Tutar (₺)',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Genel İndirim / Anlaşılan Tutar  •  Ara Toplam ${_currencyFormat.format(_totalPrice)}',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
             ),
-            onChanged: (_) => setDialogState(() {}),
-          ),
-          if (err != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(err, style: const TextStyle(color: AppColors.dangerRed, fontSize: 12)),
-            )
-          else if (disc != 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                disc > 0
-                    ? 'İskonto: -${_currencyFormat.format(disc)}'
-                    : 'Ek Ücret / Yuvarlama: +${_currencyFormat.format(-disc)}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: disc > 0 ? AppColors.dangerRed : AppColors.successGreen,
-                ),
-              ),
-            ),
-          const Divider(height: 18),
-          if (_selectedPaymentMethod != 'Açık Hesap') ...[
-            SwitchListTile.adaptive(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              value: _mixedPayment,
-              title: const Text('Karma Ödeme (Nakit + Kart / Havale)', style: TextStyle(fontSize: 12.5)),
-              onChanged: (v) => setDialogState(() => _mixedPayment = v),
-            ),
-            SwitchListTile.adaptive(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              value: _partialPayment,
-              title: const Text('Kısmi Tahsilat (kalan müşteri carisine)', style: TextStyle(fontSize: 12.5)),
-              onChanged: (v) => setDialogState(() => _partialPayment = v),
-            ),
-            if (_mixedPayment || _partialPayment) ...[
-              TextField(
-                controller: _pay1Ctrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  isDense: true,
-                  labelText: '$_selectedPaymentMethod Tutarı (₺)',
-                  hintText: _partialPayment ? '0,00' : 'Boş = kalan tutar',
-                ),
-                onChanged: (_) => setDialogState(() {}),
-              ),
-              if (_mixedPayment) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _secondPaymentMethod,
-                        isDense: true,
-                        decoration: const InputDecoration(labelText: '2. Yöntem', isDense: true),
-                        items: const ['Nakit', 'Kredi Kartı', 'Havale']
-                            .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                            .toList(),
-                        onChanged: (v) => setDialogState(() => _secondPaymentMethod = v ?? _secondPaymentMethod),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _pay2Ctrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(isDense: true, labelText: '2. Tutar (₺)'),
-                        onChanged: (_) => setDialogState(() {}),
-                      ),
-                    ),
-                  ],
-                ),
+            const SizedBox(height: 8),
+            SegmentedButton<DiscountMode>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: DiscountMode.percent, label: Text('A) %')),
+                ButtonSegment(value: DiscountMode.amount, label: Text('B) ₺')),
+                ButtonSegment(value: DiscountMode.finalTotal, label: Text('C) Son Tutar')),
               ],
-              if (split != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Peşin: ${_currencyFormat.format(split.paid)}  •  Cariye: ${_currencyFormat.format(split.remainder)}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              selected: {_cartDiscountMode},
+              onSelectionChanged: (s) => setDialogState(() => _cartDiscountMode = s.first),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _cartDiscountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: _cartDiscountMode == DiscountMode.percent
+                    ? 'İndirim Oranı (%)'
+                    : _cartDiscountMode == DiscountMode.amount
+                        ? 'İndirim Tutarı (₺)'
+                        : 'Anlaşılan Son Tutar (₺)',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onChanged: (_) => setDialogState(() {}),
+            ),
+            if (err != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(err, style: const TextStyle(color: AppColors.dangerRed, fontSize: 12)),
+              )
+            else if (disc != 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  disc > 0
+                      ? 'İskonto: -${_currencyFormat.format(disc)}'
+                      : 'Ek Ücret / Yuvarlama: +${_currencyFormat.format(-disc)}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: disc > 0 ? AppColors.dangerRed : AppColors.successGreen,
                   ),
                 ),
-            ],
-          ],
-          if (below) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Zararına Satış Uyarısı: son tutar (${_currencyFormat.format(_payableTotal)}) maliyetin (${_currencyFormat.format(_totalCost)}) altında.',
-              style: const TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w800, fontSize: 12.5),
-            ),
-            if (isManager)
-              CheckboxListTile(
+              ),
+            const Divider(height: 18),
+            if (_selectedPaymentMethod != 'Açık Hesap') ...[
+              SwitchListTile.adaptive(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                value: _allowBelowCost,
-                activeColor: AppColors.dangerRed,
-                title: const Text('Zararına satışı onaylıyorum (Patron)', style: TextStyle(fontSize: 12.5)),
-                onChanged: (v) => setDialogState(() => _allowBelowCost = v ?? false),
+                value: _mixedPayment,
+                title: const Text('Karma Ödeme (Nakit + Kart / Havale)', style: TextStyle(fontSize: 12.5)),
+                onChanged: (v) => setDialogState(() => _mixedPayment = v),
               ),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _partialPayment,
+                title: const Text('Kısmi Tahsilat (kalan müşteri carisine)', style: TextStyle(fontSize: 12.5)),
+                onChanged: (v) => setDialogState(() => _partialPayment = v),
+              ),
+              if (_mixedPayment || _partialPayment) ...[
+                TextField(
+                  controller: _pay1Ctrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: '$_selectedPaymentMethod Tutarı (₺)',
+                    hintText: _partialPayment ? '0,00' : 'Boş = kalan tutar',
+                  ),
+                  onChanged: (_) => setDialogState(() {}),
+                ),
+                if (_mixedPayment) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _secondPaymentMethod,
+                          isDense: true,
+                          decoration: const InputDecoration(labelText: '2. Yöntem', isDense: true),
+                          items: const ['Nakit', 'Kredi Kartı', 'Havale']
+                              .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                              .toList(),
+                          onChanged: (v) => setDialogState(() => _secondPaymentMethod = v ?? _secondPaymentMethod),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _pay2Ctrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(isDense: true, labelText: '2. Tutar (₺)'),
+                          onChanged: (_) => setDialogState(() {}),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (split != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Peşin: ${_currencyFormat.format(split.paid)}  •  Cariye: ${_currencyFormat.format(split.remainder)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                    ),
+                  ),
+              ],
+            ],
+            if (below) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Zararına Satış Uyarısı: son tutar (${_currencyFormat.format(_payableTotal)}) maliyetin (${_currencyFormat.format(_totalCost)}) altında.',
+                style: const TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w800, fontSize: 12.5),
+              ),
+              if (isManager)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _allowBelowCost,
+                  activeColor: AppColors.dangerRed,
+                  title: const Text('Zararına satışı onaylıyorum (Patron)', style: TextStyle(fontSize: 12.5)),
+                  onChanged: (v) => setDialogState(() => _allowBelowCost = v ?? false),
+                ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1081,7 +1083,7 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
               allowBelowCost: _allowBelowCost,
             );
         ref.invalidate(sparePartsProvider);
-        ref.invalidate(dailyLedgerSalesProvider);
+        ref.invalidate(salesHistoryProvider);
         ref.invalidate(customerProvider);
       } else {
         await ref.read(sparePartsProvider.notifier).recordBulkSale(records);

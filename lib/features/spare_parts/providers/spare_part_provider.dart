@@ -143,8 +143,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
       ref.invalidate(criticalSparePartsProvider);
-      ref.invalidate(dailySalesProvider);
-      ref.invalidate(monthlySalesProvider);
+      ref.invalidate(salesHistoryProvider);
       ref.invalidateSelf();
     } catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
@@ -164,8 +163,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
       ref.invalidate(criticalSparePartsProvider);
-      ref.invalidate(dailySalesProvider);
-      ref.invalidate(monthlySalesProvider);
+      ref.invalidate(salesHistoryProvider);
       ref.invalidateSelf();
     } catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
@@ -224,8 +222,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       if (record.id == null) return;
       final repository = ref.read(sparePartRepositoryProvider);
       await repository.deleteSale(record.id!);
-      ref.invalidate(dailySalesProvider);
-      ref.invalidate(monthlySalesProvider);
+      ref.invalidate(salesHistoryProvider);
       ref.invalidateSelf();
     } catch (e) {
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -238,8 +235,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       await repository.updateSale(saleId, updatedRecord);
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
-      ref.invalidate(dailySalesProvider);
-      ref.invalidate(monthlySalesProvider);
+      ref.invalidate(salesHistoryProvider);
       ref.invalidateSelf();
     } catch (e) {
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -329,9 +325,15 @@ final criticalSparePartsProvider = FutureProvider<List<SparePart>>((ref) async {
   return await repo.getSpareParts(criticalOnly: true, limit: 500);
 });
 
-final dailySalesProvider = FutureProvider<List<SaleRecord>>((ref) async {
+/// Satış geçmişinin TEK kaynağı (anahtar: normalize plaka, boş = filtresiz). Ana sayfa özeti, aylık liste ve
+/// satış defteri bunu paylaşır; gün değiştirmek yeni istek atmaz. Satış değişince yalnız bu geçersiz kılınır.
+final salesHistoryProvider = FutureProvider.autoDispose.family<List<SaleRecord>, String>((ref, plate) {
   final repository = ref.read(sparePartRepositoryProvider);
-  final allSales = await repository.getSalesHistory();
+  return plate.isEmpty ? repository.getSalesHistory() : repository.getSalesHistory(plate: plate, limit: 500);
+});
+
+final dailySalesProvider = FutureProvider<List<SaleRecord>>((ref) async {
+  final allSales = await ref.watch(salesHistoryProvider('').future);
   final now = DateTime.now();
   final startOfDay = DateTime(now.year, now.month, now.day);
   final endOfDay = startOfDay.add(const Duration(days: 1));
@@ -355,8 +357,7 @@ final selectedMonthProvider = NotifierProvider<SelectedMonthNotifier, DateTime>(
 
 final monthlySalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((ref) async {
   final selectedMonth = ref.watch(selectedMonthProvider);
-  final repository = ref.read(sparePartRepositoryProvider);
-  final allSales = await repository.getSalesHistory();
+  final allSales = await ref.watch(salesHistoryProvider('').future);
   final startOfMonth = DateTime(selectedMonth.year, selectedMonth.month, 1);
   final endOfMonth = DateTime(selectedMonth.year, selectedMonth.month + 1, 1);
   final filteredSales = allSales.where((sale) {

@@ -12,7 +12,7 @@ import '../../../core/widgets/state_feedback_widget.dart';
 import '../../executive/providers/executive_provider.dart';
 import '../../spare_parts/providers/auth_provider.dart';
 import '../../spare_parts/providers/customer_provider.dart';
-import '../../spare_parts/views/sales_ledger_page.dart';
+import '../../spare_parts/providers/spare_part_provider.dart';
 import '../models/service_customer_model.dart';
 import '../models/work_order_model.dart';
 import '../providers/toros_provider.dart';
@@ -380,7 +380,7 @@ class _TorosCustomerDetailPageState
                                 );
                                 ref.invalidate(serviceCustomersProvider);
                                 ref.invalidate(torosMetricsProvider);
-                                ref.invalidate(dailyLedgerSalesProvider);
+                                ref.invalidate(salesHistoryProvider);
                                 ref.invalidate(executiveDashboardProvider);
                                 ref.invalidate(executiveAlertsProvider);
                                 if (ctx.mounted) Navigator.pop(ctx);
@@ -1000,61 +1000,64 @@ class _TorosCustomerDetailPageState
                                             color: AppColors.border(context),
                                           ),
                                         ),
-                                        child: ListTile(
-                                          leading: ErpPlateBadge(
-                                            plate: v.plateNumber,
-                                            compact: true,
-                                          ),
-                                          title: Text(
-                                            v.fullTitle,
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 13.5,
-                                              color: AppColors.textPrimary(
-                                                context,
+                                        child: Material(
+                                          type: MaterialType.transparency,
+                                          child: ListTile(
+                                            leading: ErpPlateBadge(
+                                              plate: v.plateNumber,
+                                              compact: true,
+                                            ),
+                                            title: Text(
+                                              v.fullTitle,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 13.5,
+                                                color: AppColors.textPrimary(
+                                                  context,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          subtitle: Text(
-                                            '${v.mileage} KM • ${v.workOrderCount} Servis',
-                                            style: ErpTheme.tabular(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w500,
-                                              color: AppColors.textSecondary(
-                                                context,
+                                            subtitle: Text(
+                                              '${v.mileage} KM • ${v.workOrderCount} Servis',
+                                              style: ErpTheme.tabular(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w500,
+                                                color: AppColors.textSecondary(
+                                                  context,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          trailing: IconButton(
-                                            icon: const Icon(
-                                              Icons.add_circle_outline_rounded,
-                                              color: AppColors.energeticOrange,
+                                            trailing: IconButton(
+                                              icon: const Icon(
+                                                Icons.add_circle_outline_rounded,
+                                                color: AppColors.energeticOrange,
+                                              ),
+                                              tooltip: 'Bu Araçla Yeni İş Emri Aç',
+                                              onPressed: () {
+                                                Navigator.push(
+                                                  context,
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        NewWorkOrderPage(
+                                                      initialPlate: v.plateNumber,
+                                                      initialServiceCustomer: c,
+                                                    ),
+                                                  ),
+                                                );
+                                              },
                                             ),
-                                            tooltip: 'Bu Araçla Yeni İş Emri Aç',
-                                            onPressed: () {
+                                            onTap: () {
                                               Navigator.push(
                                                 context,
                                                 MaterialPageRoute(
                                                   builder: (_) =>
-                                                      NewWorkOrderPage(
-                                                    initialPlate: v.plateNumber,
-                                                    initialServiceCustomer: c,
+                                                      TorosVehicleDetailPage(
+                                                    vehicleId: v.id,
                                                   ),
                                                 ),
                                               );
                                             },
                                           ),
-                                          onTap: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) =>
-                                                    TorosVehicleDetailPage(
-                                                  vehicleId: v.id,
-                                                ),
-                                              ),
-                                            );
-                                          },
                                         ),
                                       );
                                     },
@@ -1156,44 +1159,47 @@ class _TorosCustomerDetailPageState
                                             color: AppColors.border(context),
                                           ),
                                         ),
-                                        child: ListTile(
-                                          title: Text(
-                                            '${o.plateNumber ?? "-"} • ${o.orderNumber}',
-                                            style: ErpTheme.tabular(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 13.5,
-                                              color: AppColors.textPrimary(
-                                                context,
-                                              ),
-                                            ),
-                                          ),
-                                          subtitle: Text(
-                                            '${o.serviceTypeTitleTr} • ${o.statusTitleTr}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          trailing: Text(
-                                            _currencyFormat
-                                                .format(o.grandTotal),
-                                            style: ErpTheme.tabular(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 14,
-                                              color: AppColors.textPrimary(
-                                                context,
-                                              ),
-                                            ),
-                                          ),
-                                          onTap: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) =>
-                                                    WorkOrderDetailPage(
-                                                  workOrderId: o.id,
+                                        child: Material(
+                                          type: MaterialType.transparency,
+                                          child: ListTile(
+                                            title: Text(
+                                              '${o.plateNumber ?? "-"} • ${o.orderNumber}',
+                                              style: ErpTheme.tabular(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 13.5,
+                                                color: AppColors.textPrimary(
+                                                  context,
                                                 ),
                                               ),
-                                            );
-                                          },
+                                            ),
+                                            subtitle: Text(
+                                              '${o.serviceTypeTitleTr} • ${o.statusTitleTr}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            trailing: Text(
+                                              _currencyFormat
+                                                  .format(o.grandTotal),
+                                              style: ErpTheme.tabular(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 14,
+                                                color: AppColors.textPrimary(
+                                                  context,
+                                                ),
+                                              ),
+                                            ),
+                                            onTap: () {
+                                              Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      WorkOrderDetailPage(
+                                                    workOrderId: o.id,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
                                         ),
                                       );
                                     },

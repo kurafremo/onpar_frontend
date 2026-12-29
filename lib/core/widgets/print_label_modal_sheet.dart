@@ -423,55 +423,61 @@ class _PrintLabelBottomSheetState extends ConsumerState<PrintLabelBottomSheet> {
                         printerPrefs.showPriceOnLabel,
                       ),
                       const SizedBox(height: 8),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          'Etikette Satış Fiyatını Göster (₺)',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: AppColors.textPrimary(context),
+                      Material(
+                        type: MaterialType.transparency,
+                        child: SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Etikette Satış Fiyatını Göster (₺)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppColors.textPrimary(context),
+                            ),
                           ),
-                        ),
-                        subtitle: Text(
-                          'Raf / perakende kutu etiketinde KDV dahil satış fiyatını basar',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textTertiary(context),
+                          subtitle: Text(
+                            'Raf / perakende kutu etiketinde KDV dahil satış fiyatını basar',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textTertiary(context),
+                            ),
                           ),
+                          value: printerPrefs.showPriceOnLabel,
+                          activeThumbColor: AppColors.energeticOrange,
+                          onChanged: (val) => ref
+                              .read(dualPrinterSettingsProvider.notifier)
+                              .setShowPriceOnLabel(val),
                         ),
-                        value: printerPrefs.showPriceOnLabel,
-                        activeThumbColor: AppColors.energeticOrange,
-                        onChanged: (val) => ref
-                            .read(dualPrinterSettingsProvider.notifier)
-                            .setShowPriceOnLabel(val),
                       ),
-                      SwitchListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          'Basılan Adet Kadar Stoğa Ekle',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: AppColors.textPrimary(context),
+                      Material(
+                        type: MaterialType.transparency,
+                        child: SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Basılan Adet Kadar Stoğa Ekle',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppColors.textPrimary(context),
+                            ),
                           ),
-                        ),
-                        subtitle: Text(
-                          widget.isNewRegistration
-                              ? 'Ürün yeni kaydedildiği için bu seçenek kapalı.'
-                              : 'Gelen malları içeri alırken kullanın.',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: widget.isNewRegistration
-                                ? AppColors.warningAmber
-                                : AppColors.textTertiary(context),
+                          subtitle: Text(
+                            widget.isNewRegistration
+                                ? 'Ürün yeni kaydedildiği için bu seçenek kapalı.'
+                                : 'Gelen malları içeri alırken kullanın.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: widget.isNewRegistration
+                                  ? AppColors.warningAmber
+                                  : AppColors.textTertiary(context),
+                            ),
                           ),
+                          value: _addToStock,
+                          activeThumbColor: AppColors.successGreen,
+                          onChanged: (val) => setState(() => _addToStock = val),
                         ),
-                        value: _addToStock,
-                        activeThumbColor: AppColors.successGreen,
-                        onChanged: (val) => setState(() => _addToStock = val),
                       ),
                       Divider(color: AppColors.border(context)),
                       const SizedBox(height: 6),

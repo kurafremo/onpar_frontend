@@ -18,7 +18,6 @@ import '../../executive/providers/executive_provider.dart';
 import '../../spare_parts/models/spare_part_model.dart';
 import '../../spare_parts/providers/customer_provider.dart';
 import '../../spare_parts/providers/spare_part_provider.dart';
-import '../../spare_parts/views/sales_ledger_page.dart';
 import '../models/work_order_model.dart';
 import '../providers/toros_provider.dart';
 import 'toros_customer_detail_page.dart';
@@ -1302,7 +1301,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                   ref.invalidate(workOrderDetailProvider(order.id));
                                   ref.invalidate(serviceCustomersProvider);
                                   ref.invalidate(torosMetricsProvider);
-                                  ref.invalidate(dailyLedgerSalesProvider);
+                                  ref.invalidate(salesHistoryProvider);
                                   ref.invalidate(executiveDashboardProvider);
                                   ref.read(workOrdersProvider.notifier).refresh();
                                   if (ctx.mounted) Navigator.pop(ctx);
@@ -1362,7 +1361,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                 );
                                 ref.invalidate(serviceCustomersProvider);
                                 ref.invalidate(torosMetricsProvider);
-                                ref.invalidate(dailyLedgerSalesProvider);
+                                ref.invalidate(salesHistoryProvider);
                                 ref.invalidate(executiveDashboardProvider);
                                 ref.invalidate(executiveAlertsProvider);
                                 ref.read(workOrdersProvider.notifier).refresh();
@@ -2473,7 +2472,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
     ref.invalidate(workOrderDetailProvider(id));
     ref.invalidate(serviceCustomersProvider);
     ref.invalidate(torosMetricsProvider);
-    ref.invalidate(dailyLedgerSalesProvider);
+    ref.invalidate(salesHistoryProvider);
     ref.read(workOrdersProvider.notifier).refresh();
   }
 

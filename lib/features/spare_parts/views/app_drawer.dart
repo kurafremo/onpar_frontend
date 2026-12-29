@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../agents/views/agent_control_center_page.dart';
 import '../providers/auth_provider.dart';
 import '../providers/spare_part_provider.dart';
 
@@ -61,7 +62,7 @@ class AppDrawer extends ConsumerWidget {
               Navigator.pop(ctx);
               Navigator.pop(context);
               ref.read(authStateProvider.notifier).logout();
-              ref.invalidate(monthlySalesProvider);
+              ref.invalidate(salesHistoryProvider);
             },
             child: const Text('Çıkış Yap'),
           ),
@@ -426,6 +427,20 @@ class AppDrawer extends ConsumerWidget {
                 Divider(height: 16, color: AppColors.border(context)),
 
                 if (isAdmin) ...[
+                  _buildMenuItem(
+                    context,
+                    'Ajan Kontrol Merkezi',
+                    Icons.smart_toy_outlined,
+                    () {
+                      Navigator.pop(context);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const AgentControlCenterPage(),
+                        ),
+                      );
+                    },
+                  ),
                   _buildMenuItem(
                     context,
                     'Analitik Raporlar',

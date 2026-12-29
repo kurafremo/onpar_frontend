@@ -259,7 +259,10 @@ class SparePartRepository {
 
   /// Satış Geçmişi (/api/sales/history)
   /// [plate] verilirse sunucu tarafında plaka filtresi (tüm tarihler), [limit] en çok 500.
-  Future<List<SaleRecord>> getSalesHistory({String? plate, int? limit}) async {
+  Future<List<SaleRecord>> getSalesHistory({String? plate, int? limit}) =>
+      InFlightRequests.run('sales-history|$plate|$limit', () => _fetchSalesHistory(plate: plate, limit: limit));
+
+  Future<List<SaleRecord>> _fetchSalesHistory({String? plate, int? limit}) async {
     final params = <String, dynamic>{
       if (plate != null && plate.trim().isNotEmpty) 'plate': plate.trim(),
       'limit': ?limit,

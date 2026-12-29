@@ -5,6 +5,7 @@ import '../constants/app_colors.dart';
 import '../services/app_update_service.dart';
 import '../theme/erp_theme.dart';
 import '../theme/theme_provider.dart';
+import '../../features/agents/views/agent_control_center_page.dart';
 import '../../features/spare_parts/providers/auth_provider.dart';
 import '../../features/spare_parts/providers/price_approvals_provider.dart';
 import '../../features/spare_parts/providers/spare_part_provider.dart';
@@ -66,7 +67,7 @@ class ErpDesktopShell extends ConsumerWidget {
             onPressed: () {
               Navigator.pop(ctx);
               ref.read(authStateProvider.notifier).logout();
-              ref.invalidate(monthlySalesProvider);
+              ref.invalidate(salesHistoryProvider);
             },
             child: const Text('Çıkış Yap'),
           ),
@@ -349,6 +350,11 @@ class ErpDesktopShell extends ConsumerWidget {
 
                       const _SidebarSectionLabel('SİSTEM & DENETİM'),
                       if (isAdmin) ...[
+                        _SidebarNavItem(
+                          label: 'Ajan Kontrol Merkezi',
+                          icon: Icons.smart_toy_outlined,
+                          onTap: () => _pushPage(context, const AgentControlCenterPage()),
+                        ),
                         _SidebarNavItem(
                           label: 'Analitik Raporlar',
                           icon: Icons.insights_rounded,

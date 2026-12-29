@@ -17,6 +17,7 @@ lib/core/widgets/
   print_label_modal_sheet.dart       PrintLabelBottomSheet (etiket basım ekranı)
 lib/features/spare_parts/            OnPar: modeller, repository, provider, sayfalar (new_sale_page, sales_ledger_page ...)
 lib/features/toros/                  Toros: iş emri, araç, müşteri
+lib/features/agents/                 Ajan Kontrol Merkezi (4 sekme, yalnız yönetici; menü, çekmece ve komut paletinde gizlenir)
 windows/runner/hardware_channel.cpp  Win32: EnumPrintersW, winspool RAW, COM seri port
 installer/onpar_erp_setup.iss        Inno Setup 6 kurulum betiği
 test/                                widget + birim testleri
@@ -30,6 +31,8 @@ test/                                widget + birim testleri
 - Modal açarken `HardwareBarcodeService().isGlobalModalSuppressed = true` ve `finally` içinde geri al.
 - Odaklı `TextField` varken barkod servisi tuşları yutmaz; alan kendi `onSubmitted` (Enter) ile işlem yapar.
 - Para gösterimi: `NumberFormat.currency(locale: 'tr_TR', symbol: '₺')`. Model alanları `double` (backend `float` döner); toplamları kuruş bazında yuvarla.
+- Satış geçmişi tek kaynaktan gelir: `salesHistoryProvider`. Satış yazan işlemden sonra yalnız onu `invalidate` et; günlük/aylık/defter ondan türer.
+- Renkli/kenarlıklı kutu içindeki `ListTile`/`SwitchListTile`, `Material(type: MaterialType.transparency)` ile sarılır (mürekkep uyarısı).
 - Plaka girişi: büyük harfe zorla, gösterimde boşluklu (`34 ABC 123`), API'ye boşluksuz gönder.
 - Sunucu hatası kullanıcıya `DioErrorHandler.getErrorMessage(e)` ile gösterilir; ham `$e` yazma.
 - Müşteri servis formuna yansıyan serbest metin alanına `helperText: kCustomerNoteWarning` ekle.

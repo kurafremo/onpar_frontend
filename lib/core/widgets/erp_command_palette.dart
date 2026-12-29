@@ -8,6 +8,7 @@ import '../constants/app_colors.dart';
 import '../theme/erp_theme.dart';
 import '../theme/theme_provider.dart';
 import '../utils/snackbar_utils.dart';
+import '../../features/agents/views/agent_control_center_page.dart';
 import '../../features/spare_parts/models/spare_part_model.dart';
 import '../../features/spare_parts/providers/auth_provider.dart';
 import '../../features/spare_parts/providers/customer_provider.dart';
@@ -237,6 +238,15 @@ class _ErpCommandPaletteDialogState
           icon: Icons.sell_outlined,
           iconColor: AppColors.accentBlue,
           onSelect: () => _pushFromRoot(const SalePriceQueuePage()),
+        ),
+      if (isAdmin)
+        _PaletteEntry(
+          category: 'HIZLI İŞLEM',
+          title: 'Ajan Kontrol Merkezi',
+          subtitle: 'Ajan başarısı, site engelleri, öğrenme hafızası ve sorun teşhisi',
+          icon: Icons.smart_toy_outlined,
+          iconColor: AppColors.accentBlue,
+          onSelect: () => _pushFromRoot(const AgentControlCenterPage()),
         ),
       _PaletteEntry(
         category: 'SİSTEM',

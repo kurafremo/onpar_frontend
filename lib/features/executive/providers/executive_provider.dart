@@ -1,7 +1,7 @@
 // lib/features/executive/providers/executive_provider.dart
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../spare_parts/views/sales_ledger_page.dart';
+import '../../spare_parts/providers/spare_part_provider.dart';
 import '../../toros/providers/toros_provider.dart';
 import '../models/executive_dashboard_model.dart';
 import '../repositories/executive_repository.dart';
@@ -70,7 +70,7 @@ class ExecutiveSummaryNotifier
     final repo = ref.read(executiveRepositoryProvider);
     await repo.settleIntercompanyTransaction(txId);
     ref.invalidate(torosMetricsProvider);
-    ref.invalidate(dailyLedgerSalesProvider);
+    ref.invalidate(salesHistoryProvider);
     await refreshAll(silent: true);
   }
 
@@ -78,7 +78,7 @@ class ExecutiveSummaryNotifier
     final repo = ref.read(executiveRepositoryProvider);
     final result = await repo.settleAllIntercompany();
     ref.invalidate(torosMetricsProvider);
-    ref.invalidate(dailyLedgerSalesProvider);
+    ref.invalidate(salesHistoryProvider);
     await refreshAll(silent: true);
     return result;
   }

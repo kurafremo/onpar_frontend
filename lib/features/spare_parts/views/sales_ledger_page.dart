@@ -55,13 +55,10 @@ final dailyLedgerSalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((
   final plate = ref.watch(ledgerPlateFilterProvider);
   final role = ref.watch(userRoleProvider).value;
   final isAdmin = isManagerOrOwner(role);
-  final repository = ref.read(sparePartRepositoryProvider);
 
   // Plaka filtresi sunucu tarafında (GET /api/sales/history?plate=) yapılır.
   // Yönetici için tüm tarihler (araç geçmişi), çalışan için yine yalnız seçili gün.
-  final allSales = plate.isEmpty
-      ? await repository.getSalesHistory()
-      : await repository.getSalesHistory(plate: plate, limit: 500);
+  final allSales = await ref.watch(salesHistoryProvider(plate).future);
 
   if (plate.isNotEmpty && isAdmin) {
     final list = allSales.where((s) => s.createdAt != null).toList()
@@ -103,6 +100,19 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     text: PlateUtils.display(ref.read(ledgerPlateFilterProvider)),
   );
   Timer? _plateDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    // Liste ana sayfadan hazırsa defter açılırken BİR kez tazelenir (başka kasada yapılan satış görünsün).
+    // Hazır değilse ilk izleme zaten tek isteği atar.
+    final source = salesHistoryProvider(ref.read(ledgerPlateFilterProvider));
+    if (ref.exists(source) && !ref.read(source).isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.invalidate(source);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -284,7 +294,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                 newTotal: nt,
                                 note: noteCtrl.text.trim(),
                               );
-                          ref.invalidate(dailyLedgerSalesProvider);
+                          ref.invalidate(salesHistoryProvider);
                           ref.invalidate(customerProvider);
                           if (dCtx.mounted) Navigator.pop(dCtx);
                           if (mounted) AppSnackBar.showSuccess(context, 'Satış tutarı düzeltildi.');
@@ -330,7 +340,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
               try {
                 await ref.read(sparePartsProvider.notifier).deleteSale(sale);
                 if (!mounted) return;
-                ref.invalidate(dailyLedgerSalesProvider);
+                ref.invalidate(salesHistoryProvider);
                 AppSnackBar.showSuccess(
                   context,
                   'Satış iptal edildi ve stok iade edildi.',
@@ -543,7 +553,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                     Navigator.pop(modalCtx);
                                   }
                                   if (mounted) {
-                                    ref.invalidate(dailyLedgerSalesProvider);
+                                    ref.invalidate(salesHistoryProvider);
                                     AppSnackBar.showSuccess(
                                       context,
                                       'Satış başarıyla güncellendi!',
@@ -830,7 +840,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Yenile',
-            onPressed: () => ref.invalidate(dailyLedgerSalesProvider),
+            onPressed: () => ref.invalidate(salesHistoryProvider),
           ),
           if (isAdmin)
             salesAsync.maybeWhen(
@@ -1461,7 +1471,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => StateFeedbackWidget.error(
                 error: err,
-                onRetry: () => ref.invalidate(dailyLedgerSalesProvider),
+                onRetry: () => ref.invalidate(salesHistoryProvider),
               ),
             ),
           ),

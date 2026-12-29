@@ -1074,8 +1074,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ref.invalidate(offlineQueueCountProvider);
                           if (synced > 0) {
                             ref.invalidate(sparePartsProvider);
-                            ref.invalidate(dailySalesProvider);
-                            ref.invalidate(monthlySalesProvider);
+                            ref.invalidate(salesHistoryProvider);
                           }
                           if (context.mounted) {
                             AppSnackBar.showSuccess(
@@ -1713,20 +1712,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Seri Test Modu (Bu ekrandayken aksiyon modalı açmadan sadece ölçüm yap)',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Seri Test Modu (Bu ekrandayken aksiyon modalı açmadan sadece ölçüm yap)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
+                      value: _captureTestWithoutModal,
+                      activeThumbColor: AppColors.successGreen,
+                      onChanged: (v) =>
+                          setState(() => _captureTestWithoutModal = v),
                     ),
-                    value: _captureTestWithoutModal,
-                    activeThumbColor: AppColors.successGreen,
-                    onChanged: (v) =>
-                        setState(() => _captureTestWithoutModal = v),
                   ),
                   const SizedBox(height: 6),
                   TextField(
