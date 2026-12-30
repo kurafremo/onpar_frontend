@@ -35,12 +35,13 @@ class ErpPdfFonts {
   }
 
   static Future<ErpPdfFonts> _load() async {
-    final data = await Future.wait([
-      rootBundle.load(regularAsset),
-      rootBundle.load(boldAsset),
-      rootBundle.load(italicAsset),
-      rootBundle.load(boldItalicAsset),
-    ]);
+    // Future.wait değil: test ortamında varlıklar eşzamanlı döner ve Future.wait boş liste verir.
+    final data = [
+      await rootBundle.load(regularAsset),
+      await rootBundle.load(boldAsset),
+      await rootBundle.load(italicAsset),
+      await rootBundle.load(boldItalicAsset),
+    ];
     return ErpPdfFonts._(
       pw.Font.ttf(data[0]),
       pw.Font.ttf(data[1]),

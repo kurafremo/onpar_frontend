@@ -1074,7 +1074,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ref.invalidate(offlineQueueCountProvider);
                           if (synced > 0) {
                             ref.invalidate(sparePartsProvider);
-                            ref.invalidate(salesHistoryProvider);
+                            ref.invalidate(salesDataVersionProvider);
                           }
                           if (context.mounted) {
                             AppSnackBar.showSuccess(

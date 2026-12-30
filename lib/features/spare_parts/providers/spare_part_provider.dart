@@ -143,7 +143,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
       ref.invalidate(criticalSparePartsProvider);
-      ref.invalidate(salesHistoryProvider);
+      ref.invalidate(salesDataVersionProvider);
       ref.invalidateSelf();
     } catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
@@ -163,7 +163,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
       ref.invalidate(criticalSparePartsProvider);
-      ref.invalidate(salesHistoryProvider);
+      ref.invalidate(salesDataVersionProvider);
       ref.invalidateSelf();
     } catch (e) {
       if (DioErrorHandler.isConnectionError(e)) {
@@ -222,7 +222,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       if (record.id == null) return;
       final repository = ref.read(sparePartRepositoryProvider);
       await repository.deleteSale(record.id!);
-      ref.invalidate(salesHistoryProvider);
+      ref.invalidate(salesDataVersionProvider);
       ref.invalidateSelf();
     } catch (e) {
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -235,7 +235,7 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
       await repository.updateSale(saleId, updatedRecord);
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
-      ref.invalidate(salesHistoryProvider);
+      ref.invalidate(salesDataVersionProvider);
       ref.invalidateSelf();
     } catch (e) {
       throw Exception(DioErrorHandler.getErrorMessage(e));
@@ -325,9 +325,14 @@ final criticalSparePartsProvider = FutureProvider<List<SparePart>>((ref) async {
   return await repo.getSpareParts(criticalOnly: true, limit: 500);
 });
 
-/// Satış geçmişinin TEK kaynağı (anahtar: normalize plaka, boş = filtresiz). Ana sayfa özeti, aylık liste ve
-/// satış defteri bunu paylaşır; gün değiştirmek yeni istek atmaz. Satış değişince yalnız bu geçersiz kılınır.
+/// Satış verisinin sürümü. Satış yazan her işlemden sonra yalnız BU geçersiz kılınır; ekranda olan satış
+/// listeleri (ana sayfa/aylık liste ve satış defteri sayfası) kendiliğinden tazelenir.
+final salesDataVersionProvider = Provider<Object>((_) => Object());
+
+/// Son satışların ortak kaynağı (anahtar: normalize plaka, boş = filtresiz): ana sayfa özeti ve aylık liste.
+/// Satış defteri bunu kullanmaz, `salesLedgerPageProvider` ile sunucudan sayfa sayfa okur.
 final salesHistoryProvider = FutureProvider.autoDispose.family<List<SaleRecord>, String>((ref, plate) {
+  ref.watch(salesDataVersionProvider);
   final repository = ref.read(sparePartRepositoryProvider);
   return plate.isEmpty ? repository.getSalesHistory() : repository.getSalesHistory(plate: plate, limit: 500);
 });

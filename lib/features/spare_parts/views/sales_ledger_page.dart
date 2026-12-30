@@ -1,16 +1,17 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../../../core/services/erp_pdf_fonts.dart';
-import 'package:printing/printing.dart';
 
 import '../models/sale_record_model.dart';
+import '../models/sales_history_page_model.dart';
 import '../providers/spare_part_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/sales_ledger_provider.dart';
 import 'receipt_detail_page.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/csv_export_service.dart';
@@ -26,65 +27,16 @@ import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../../../core/network/dio_error_handler.dart';
 
-class LedgerDateNotifier extends Notifier<DateTime> {
-  @override
-  DateTime build() => DateTime.now();
-  void setDate(DateTime date) => state = date;
-}
-
-final ledgerDateProvider = NotifierProvider<LedgerDateNotifier, DateTime>(() {
-  return LedgerDateNotifier();
-});
-
-/// Satış defteri plaka filtresi (normalize: `34ABC123`; boş = filtre yok).
-class LedgerPlateFilterNotifier extends Notifier<String> {
-  @override
-  String build() => '';
-  void setPlate(String plate) => state = PlateUtils.normalize(plate);
-}
-
-final ledgerPlateFilterProvider =
-    NotifierProvider<LedgerPlateFilterNotifier, String>(
-      LedgerPlateFilterNotifier.new,
-    );
-
-final dailyLedgerSalesProvider = FutureProvider.autoDispose<List<SaleRecord>>((
-  ref,
-) async {
-  final selectedDate = ref.watch(ledgerDateProvider);
-  final plate = ref.watch(ledgerPlateFilterProvider);
-  final role = ref.watch(userRoleProvider).value;
-  final isAdmin = isManagerOrOwner(role);
-
-  // Plaka filtresi sunucu tarafında (GET /api/sales/history?plate=) yapılır.
-  // Yönetici için tüm tarihler (araç geçmişi), çalışan için yine yalnız seçili gün.
-  final allSales = await ref.watch(salesHistoryProvider(plate).future);
-
-  if (plate.isNotEmpty && isAdmin) {
-    final list = allSales.where((s) => s.createdAt != null).toList()
-      ..sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
-    return list;
-  }
-
-  final startOfDay = DateTime(
-    selectedDate.year,
-    selectedDate.month,
-    selectedDate.day,
-  );
-  final endOfDay = startOfDay.add(const Duration(days: 1));
-
-  final filteredSales = allSales.where((sale) {
-    if (sale.createdAt == null) return false;
-    final localDate = sale.createdAt!.toLocal();
-    return localDate.isAfter(
-          startOfDay.subtract(const Duration(milliseconds: 1)),
-        ) &&
-        localDate.isBefore(endOfDay);
-  }).toList();
-
-  filteredSales.sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
-  return filteredSales;
-});
+/// Ödeme yöntemi filtresi: ekrandaki ad → sunucuya giden değer.
+const Map<String, String> _paymentFilters = {
+  '': 'Tüm Ödemeler',
+  'Nakit': 'Nakit',
+  'Kredi Kartı': 'Kredi Kartı',
+  'Havale/EFT': 'Havale / EFT',
+  'Açık Hesap': 'Açık Hesap',
+  'Karma': 'Karma',
+  'TOROS_VIRMAN': 'Toros Virman',
+};
 
 class SalesLedgerPage extends ConsumerStatefulWidget {
   const SalesLedgerPage({super.key});
@@ -94,74 +46,73 @@ class SalesLedgerPage extends ConsumerStatefulWidget {
 }
 
 class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
-  bool _isGeneratingPdf = false;
+  bool _isExporting = false;
   final currencyFormat = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
-  late final TextEditingController _plateFilterCtrl = TextEditingController(
-    text: PlateUtils.display(ref.read(ledgerPlateFilterProvider)),
-  );
-  Timer? _plateDebounce;
+  late final TextEditingController _plateCtrl;
+  late final TextEditingController _searchCtrl;
+  Timer? _textDebounce;
 
   @override
   void initState() {
     super.initState();
-    // Liste ana sayfadan hazırsa defter açılırken BİR kez tazelenir (başka kasada yapılan satış görünsün).
-    // Hazır değilse ilk izleme zaten tek isteği atar.
-    final source = salesHistoryProvider(ref.read(ledgerPlateFilterProvider));
-    if (ref.exists(source) && !ref.read(source).isLoading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ref.invalidate(source);
-      });
-    }
+    final query = ref.read(salesLedgerQueryProvider);
+    _plateCtrl = TextEditingController(text: PlateUtils.display(query.plate));
+    _searchCtrl = TextEditingController(text: query.search);
   }
 
   @override
   void dispose() {
-    _plateDebounce?.cancel();
-    _plateFilterCtrl.dispose();
+    _textDebounce?.cancel();
+    _plateCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
-  void _onPlateFilterChanged(String value) {
-    _plateDebounce?.cancel();
-    _plateDebounce = Timer(const Duration(milliseconds: 400), () {
-      if (mounted) {
-        ref.read(ledgerPlateFilterProvider.notifier).setPlate(value);
-      }
-    });
+  SalesLedgerQueryNotifier get _query => ref.read(salesLedgerQueryProvider.notifier);
+
+  DateTime get _today => ledgerToday(ref.read(ledgerClockProvider)());
+
+  void _onTextChanged(String _) {
+    _textDebounce?.cancel();
+    _textDebounce = Timer(const Duration(milliseconds: 400), _applyText);
   }
 
-  Widget _buildPlateFilterField(BuildContext context, bool isAdmin) {
-    final active = ref.watch(ledgerPlateFilterProvider).isNotEmpty;
+  /// Bekleyen yazıyı filtreye geçirir. Diğer filtrelerden önce de çağrılır; ikisi tek istekte birleşir.
+  void _applyText() {
+    _textDebounce?.cancel();
+    if (mounted) _query.setText(plate: _plateCtrl.text, search: _searchCtrl.text);
+  }
+
+  Widget _buildTextFilter({
+    required TextEditingController controller,
+    required String label,
+    required IconData icon,
+    required bool active,
+    required double width,
+    bool isPlate = false,
+  }) {
     return SizedBox(
-      width: 230,
+      width: width,
       child: TextField(
-        controller: _plateFilterCtrl,
-        inputFormatters: const [PlateTextInputFormatter()],
-        textCapitalization: TextCapitalization.characters,
-        onChanged: _onPlateFilterChanged,
-        onSubmitted: (v) {
-          _plateDebounce?.cancel();
-          ref.read(ledgerPlateFilterProvider.notifier).setPlate(v);
-        },
-        style: ErpTheme.tabular(
-          fontSize: 13,
-          fontWeight: FontWeight.w800,
-          fontFamily: 'Consolas',
-          color: AppColors.textPrimary(context),
-        ),
+        controller: controller,
+        inputFormatters: isPlate ? const [PlateTextInputFormatter()] : null,
+        textCapitalization: isPlate ? TextCapitalization.characters : TextCapitalization.none,
+        maxLength: isPlate ? 20 : 100, // sunucu sınırı
+        onChanged: _onTextChanged,
+        onSubmitted: (_) => _applyText(),
+        style: TextStyle(fontSize: 13, color: AppColors.textPrimary(context)),
         decoration: InputDecoration(
           isDense: true,
-          labelText: isAdmin ? 'Plakaya göre (tüm tarihler)' : 'Plakaya göre',
-          hintText: '34 ABC 123',
-          prefixIcon: const Icon(Icons.directions_car_outlined, size: 18),
+          counterText: '',
+          labelText: label,
+          prefixIcon: Icon(icon, size: 18),
           suffixIcon: active
               ? IconButton(
-                  tooltip: 'Plaka filtresini temizle',
+                  tooltip: 'Temizle',
                   icon: const Icon(Icons.clear_rounded, size: 16),
                   onPressed: () {
-                    _plateDebounce?.cancel();
-                    _plateFilterCtrl.clear();
-                    ref.read(ledgerPlateFilterProvider.notifier).setPlate('');
+                    controller.clear();
+                    _applyText();
                   },
                 )
               : null,
@@ -170,52 +121,253 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     );
   }
 
-  void _selectDateCupertino(BuildContext context, WidgetRef ref, bool isAdmin) {
-    if (!isAdmin) {
-      AppSnackBar.showWarning(
-        context,
-        'Çalışan yetkisiyle sadece bugünün kayıtlarını görüntüleyebilirsiniz.',
-      );
-      return;
-    }
-
-    final currentDate = ref.read(ledgerDateProvider);
-    final now = DateTime.now();
-
-    final cleanCurrent = DateTime(
-      currentDate.year,
-      currentDate.month,
-      currentDate.day,
+  Widget _buildPaymentFilter(String selected, double width) {
+    return SizedBox(
+      width: width,
+      child: DropdownButtonFormField<String>(
+        initialValue: selected,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          isDense: true,
+          labelText: 'Ödeme',
+          prefixIcon: Icon(Icons.payment_outlined, size: 18),
+        ),
+        style: TextStyle(fontSize: 13, color: AppColors.textPrimary(context)),
+        items: [
+          for (final MapEntry(key: value, value: label) in _paymentFilters.entries)
+            DropdownMenuItem(value: value, child: Text(label, overflow: TextOverflow.ellipsis)),
+        ],
+        onChanged: (value) {
+          _applyText();
+          _query.setPaymentMethod(value ?? '');
+        },
+      ),
     );
-    final cleanMax = DateTime(now.year, now.month, now.day);
-    final cleanMin = DateTime(2020, 1, 1);
-
-    final DateTime selectedTmpDate = cleanCurrent.isAfter(cleanMax)
-        ? cleanMax
-        : cleanCurrent;
-
-    // Tüm platformlarda aynı Türkçe, Apple tarzı takvim (ErpDatePicker).
-    ErpDatePicker.pickDate(
-      context,
-      title: 'Satış Defteri Günü',
-      initialDate: selectedTmpDate,
-      firstDate: cleanMin,
-      lastDate: cleanMax,
-      presets: ErpDatePreset.past(),
-    ).then((picked) {
-      if (picked != null && mounted) {
-        ref.read(ledgerDateProvider.notifier).setDate(picked);
-      }
-    });
   }
 
-  /// Önceki / sonraki güne hızlı geçiş (yalnız yönetici; bugünden ileri gidilmez).
-  void _shiftLedgerDay(WidgetRef ref, int delta) {
-    final current = ErpDatePicker.dateOnly(ref.read(ledgerDateProvider));
-    final target = current.add(Duration(days: delta));
-    final today = ErpDatePicker.dateOnly(DateTime.now());
-    if (target.isAfter(today) || target.isBefore(DateTime(2020, 1, 1))) return;
-    ref.read(ledgerDateProvider.notifier).setDate(target);
+  Widget _buildPresetChips(LedgerDatePreset selected, bool isWide) {
+    final chips = [
+      for (final preset in LedgerDatePreset.values)
+        ChoiceChip(
+          label: Text(preset.label),
+          labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          visualDensity: VisualDensity.compact,
+          selected: preset == selected,
+          onSelected: (_) {
+            if (preset == LedgerDatePreset.custom) {
+              _pickCustomRange();
+            } else {
+              _applyText();
+              _query.setPreset(preset);
+            }
+          },
+        ),
+    ];
+    // Farede yatay kaydırma zor: geniş ekranda alt satıra geçer, telefonda yana kayar.
+    if (isWide) return Wrap(spacing: 6, runSpacing: 6, children: chips);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(spacing: 6, children: chips),
+    );
+  }
+
+  Future<void> _pickCustomRange() async {
+    final today = _today;
+    final (start, end) = ref.read(salesLedgerQueryProvider).range(today, isAdmin: true);
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: today,
+      currentDate: today,
+      initialDateRange: start != null && end != null ? DateTimeRange(start: start, end: end) : null,
+      helpText: 'Satış Defteri Tarih Aralığı',
+      saveText: 'Uygula',
+      // Uygulamada genel yerelleştirme yok; yalnız bu takvim Türkçeleştirilir.
+      builder: (ctx, child) => Localizations.override(
+        context: ctx,
+        locale: const Locale('tr', 'TR'),
+        delegates: GlobalMaterialLocalizations.delegates,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 640),
+            child: child,
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _applyText();
+    _query.setCustomRange(picked.start, picked.end);
+  }
+
+  /// Tek gün seçiliyken önceki / sonraki güne geçiş (bugünden ileri gidilmez).
+  void _goToDay(DateTime day) {
+    _applyText();
+    if (day == _today) {
+      _query.setPreset(LedgerDatePreset.today);
+    } else {
+      _query.setCustomRange(day, day);
+    }
+  }
+
+  static String _rangeLabel(DateTime? start, DateTime? end) {
+    if (start == null || end == null) return 'Tüm Zamanlar';
+    if (start == end) return DateFormat('dd MMMM yyyy', 'tr_TR').format(start);
+    final f = DateFormat('dd.MM.yyyy');
+    return '${f.format(start)} – ${f.format(end)}';
+  }
+
+  static String _rangeFileSuffix(DateTime? start, DateTime? end) {
+    if (start == null || end == null) return 'Tum_Zamanlar';
+    final f = DateFormat('yyyyMMdd');
+    return start == end ? f.format(start) : '${f.format(start)}_${f.format(end)}';
+  }
+
+  Widget _buildDateCard(DateTime? start, DateTime? end) {
+    final single = start != null && start == end;
+    return ErpDateCard(
+      date: start ?? _today,
+      overrideTitle: single ? null : _rangeLabel(start, end),
+      onTap: _pickCustomRange,
+      onPrevious: single ? () => _goToDay(DateTime(start.year, start.month, start.day - 1)) : null,
+      onNext: single && start.isBefore(_today)
+          ? () => _goToDay(DateTime(start.year, start.month, start.day + 1))
+          : null,
+    );
+  }
+
+  Widget _summaryItem(String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textTertiary(context),
+          ),
+        ),
+        Text(value, style: ErpTheme.tabular(fontSize: 17, fontWeight: FontWeight.w800, color: color)),
+      ],
+    );
+  }
+
+  /// Sunucunun filtredeki bütün kayıtlar için verdiği toplamlar (tutarlar yalnız yöneticiye).
+  Widget _buildSummaryStrip(SalesHistorySummary summary, bool isAdmin) {
+    return Wrap(
+      spacing: 26,
+      runSpacing: 6,
+      children: [
+        _summaryItem('Kayıt Sayısı', '${summary.saleCount}', AppColors.textPrimary(context)),
+        if (isAdmin) ...[
+          _summaryItem(
+            'Toplam Tutar (virman dahil)',
+            currencyFormat.format(summary.totalAmount),
+            AppColors.successGreen,
+          ),
+          if (summary.totalDiscount != 0)
+            _summaryItem(
+              'Toplam İskonto',
+              currencyFormat.format(summary.totalDiscount),
+              AppColors.energeticOrange,
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPager(SalesHistoryPage page) {
+    final label = page.items.isEmpty
+        ? '${page.total} kayıt'
+        : '${page.offset + 1}–${page.offset + page.items.length} / ${page.total} kayıt';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surface(context),
+        border: Border(top: BorderSide(color: AppColors.border(context))),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: ErpTheme.tabular(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textSecondary(context),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: page.offset > 0 ? () => _query.setOffset(page.offset - kLedgerPageSize) : null,
+            child: const Text('Önceki'),
+          ),
+          TextButton(
+            onPressed: page.hasMore ? () => _query.setOffset(page.offset + kLedgerPageSize) : null,
+            child: const Text('Sonraki'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Ekrandaki sayfayı değil, filtreye uyan bütün kayıtları dışa aktarır.
+  Future<void> _export({required bool asPdf}) async {
+    final today = _today;
+    final query = ref.read(salesLedgerQueryProvider);
+    final (start, end) = query.range(today, isAdmin: true);
+    setState(() => _isExporting = true);
+    AppSnackBar.showInfo(context, asPdf ? 'PDF hazırlanıyor...' : 'Dışa aktarma hazırlanıyor...');
+    try {
+      final all = await fetchAllLedgerSales(
+        ref.read(sparePartRepositoryProvider),
+        query.toFilter(today, isAdmin: true),
+      );
+      if (!mounted) return;
+      if (asPdf) {
+        await _exportPdf(all, start, end);
+      } else {
+        _exportCsv(all.items, start, end);
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(context, 'Dışa aktarılamadı: ${DioErrorHandler.getErrorMessage(e)}');
+      }
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
+  void _exportCsv(List<SaleRecord> sales, DateTime? start, DateTime? end) {
+    CsvExportService.exportAndNotify(
+      context,
+      baseFileName: 'OnPar_Satis_Defteri_${_rangeFileSuffix(start, end)}',
+      headers: [
+        'Fiş No',
+        'Tarih / Saat',
+        'Parça Adı',
+        'Adet',
+        'Birim Fiyat (TL)',
+        'Toplam Tutar (TL)',
+        'Ödeme Yöntemi',
+        'Müşteri / Plaka / Not',
+      ],
+      rows: [
+        for (final s in sales)
+          [
+            s.id ?? '',
+            s.createdAt != null ? DateFormat('dd.MM.yyyy HH:mm').format(s.createdAt!.toLocal()) : '',
+            s.partName ?? '',
+            s.quantity,
+            s.unitPrice.toStringAsFixed(2),
+            s.totalPrice.toStringAsFixed(2),
+            s.paymentMethod,
+            [s.buyerName, s.vehiclePlate, s.notes].where((v) => v != null && v.isNotEmpty).join(' | '),
+          ],
+      ],
+    );
   }
 
   /// Patron: tamamlanmış satışın tutarını/iskontosunu sonradan düzelt (kasa/cari senkron + audit).
@@ -294,7 +446,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                 newTotal: nt,
                                 note: noteCtrl.text.trim(),
                               );
-                          ref.invalidate(salesHistoryProvider);
+                          ref.invalidate(salesDataVersionProvider);
                           ref.invalidate(customerProvider);
                           if (dCtx.mounted) Navigator.pop(dCtx);
                           if (mounted) AppSnackBar.showSuccess(context, 'Satış tutarı düzeltildi.');
@@ -340,7 +492,6 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
               try {
                 await ref.read(sparePartsProvider.notifier).deleteSale(sale);
                 if (!mounted) return;
-                ref.invalidate(salesHistoryProvider);
                 AppSnackBar.showSuccess(
                   context,
                   'Satış iptal edildi ve stok iade edildi.',
@@ -553,7 +704,6 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                     Navigator.pop(modalCtx);
                                   }
                                   if (mounted) {
-                                    ref.invalidate(salesHistoryProvider);
                                     AppSnackBar.showSuccess(
                                       context,
                                       'Satış başarıyla güncellendi!',
@@ -614,180 +764,156 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     );
   }
 
-  Future<void> _handlePdfAction(
-    List<SaleRecord> sales,
-    DateTime selectedDate,
-    double totalRevenue, {
-    required bool isShare,
-  }) async {
-    setState(() => _isGeneratingPdf = true);
-    AppSnackBar.showInfo(
-      context,
-      isShare ? 'Paylaşım hazırlanıyor...' : 'PDF indiriliyor...',
+  Future<void> _exportPdf(SalesHistoryPage data, DateTime? start, DateTime? end) async {
+    final erpFonts = await ErpPdfFonts.load();
+    final pdf = erpFonts.newDocument();
+    final fontRegular = erpFonts.regular;
+    final fontBold = erpFonts.bold;
+    final dateName = _rangeLabel(start, end);
+    final multiDay = start == null || start != end;
+
+    final tableData = <List<String>>[
+      [
+        multiDay ? 'Tarih' : 'Saat',
+        'Ürün / Marka',
+        'Adet',
+        'Birim (₺)',
+        'Toplam (₺)',
+        'Müşteri / Plaka',
+      ],
+    ];
+
+    for (final sale in data.items) {
+      final localDate = sale.createdAt?.toLocal();
+      final timeString = localDate != null
+          ? DateFormat(multiDay ? 'dd.MM.yy HH:mm' : 'HH:mm').format(localDate)
+          : '-';
+      final product = sale.isTorosVirman
+          ? '[TOROS VİRMAN${sale.workOrderNumber != null ? ' #${sale.workOrderNumber}' : ''}] ${sale.partName ?? 'Bilinmeyen Ürün'}'
+          : (sale.partName ?? 'Bilinmeyen Ürün');
+      final customerInfo = [
+        sale.buyerName ?? '',
+        sale.vehiclePlate ?? '',
+      ].where((e) => e.isNotEmpty).join(' - ');
+
+      tableData.add([
+        timeString,
+        product,
+        sale.quantity.toString(),
+        currencyFormat.format(sale.unitPrice),
+        currencyFormat.format(sale.totalPrice),
+        customerInfo.isEmpty
+            ? (sale.isTorosVirman ? 'Toros İç Virman' : 'Peşin')
+            : customerInfo,
+      ]);
+    }
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(30),
+        maxPages: 1000, // varsayılan 20 sayfa uzun aralıkta hata verir
+        header: (pw.Context context) {
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'ON-PAR OTOMOTİV',
+                        style: pw.TextStyle(
+                          font: fontBold,
+                          fontSize: 22,
+                          color: PdfColors.blueGrey900,
+                        ),
+                      ),
+                      pw.Text(
+                        'Satış Defteri Raporu',
+                        style: pw.TextStyle(
+                          font: fontRegular,
+                          fontSize: 11,
+                          color: PdfColors.grey700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Text(
+                        'Tarih: $dateName',
+                        style: pw.TextStyle(font: fontBold, fontSize: 13),
+                      ),
+                      pw.Text(
+                        'Toplam Ciro: ${currencyFormat.format(data.summary.totalAmount)}',
+                        style: pw.TextStyle(
+                          font: fontBold,
+                          fontSize: 13,
+                          color: PdfColors.green800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              pw.SizedBox(height: 10),
+              pw.Divider(thickness: 1.5, color: PdfColors.blueGrey300),
+              pw.SizedBox(height: 16),
+            ],
+          );
+        },
+        build: (pw.Context context) {
+          return [
+            pw.TableHelper.fromTextArray(
+              context: context,
+              data: tableData,
+              headerStyle: pw.TextStyle(
+                font: fontBold,
+                fontSize: 9,
+                color: PdfColors.white,
+              ),
+              headerDecoration: const pw.BoxDecoration(
+                color: PdfColors.blueGrey900,
+              ),
+              cellStyle: pw.TextStyle(font: fontRegular, fontSize: 9),
+              cellAlignment: pw.Alignment.centerLeft,
+              border: pw.TableBorder.all(
+                color: PdfColors.grey400,
+                width: 0.5,
+              ),
+              oddRowDecoration: const pw.BoxDecoration(
+                color: PdfColors.grey100,
+              ),
+              columnWidths: {
+                0: pw.FixedColumnWidth(multiDay ? 72 : 38),
+                1: const pw.FlexColumnWidth(),
+                2: const pw.FixedColumnWidth(34),
+                3: const pw.FixedColumnWidth(68),
+                4: const pw.FixedColumnWidth(72),
+                5: const pw.FixedColumnWidth(118),
+              },
+            ),
+          ];
+        },
+      ),
     );
 
-    try {
-      final erpFonts = await ErpPdfFonts.load();
-      final pdf = erpFonts.newDocument();
-      final fontRegular = erpFonts.regular;
-      final fontBold = erpFonts.bold;
-      final dateName = DateFormat('dd MMMM yyyy', 'tr_TR').format(selectedDate);
+    final bytes = await pdf.save();
+    final fileName = 'OnPar_Satis_Defteri_${_rangeFileSuffix(start, end)}.pdf';
 
-      final tableData = <List<String>>[
-        [
-          'Saat',
-          'Ürün / Marka',
-          'Adet',
-          'Birim (₺)',
-          'Toplam (₺)',
-          'Müşteri / Plaka',
-        ],
-      ];
-
-      for (final sale in sales) {
-        final localDate = sale.createdAt?.toLocal();
-        final timeString = localDate != null
-            ? DateFormat('HH:mm').format(localDate)
-            : '-';
-        final product = sale.isTorosVirman
-            ? '[TOROS VİRMAN${sale.workOrderNumber != null ? ' #${sale.workOrderNumber}' : ''}] ${sale.partName ?? 'Bilinmeyen Ürün'}'
-            : (sale.partName ?? 'Bilinmeyen Ürün');
-        final customerInfo = [
-          sale.buyerName ?? '',
-          sale.vehiclePlate ?? '',
-        ].where((e) => e.isNotEmpty).join(' - ');
-
-        tableData.add([
-          timeString,
-          product,
-          sale.quantity.toString(),
-          currencyFormat.format(sale.unitPrice),
-          currencyFormat.format(sale.totalPrice),
-          customerInfo.isEmpty
-              ? (sale.isTorosVirman ? 'Toros İç Virman' : 'Peşin')
-              : customerInfo,
-        ]);
-      }
-
-      pdf.addPage(
-        pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.all(30),
-          header: (pw.Context context) {
-            return pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: pw.CrossAxisAlignment.end,
-                  children: [
-                    pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: [
-                        pw.Text(
-                          'ON-PAR OTOMOTİV',
-                          style: pw.TextStyle(
-                            font: fontBold,
-                            fontSize: 22,
-                            color: PdfColors.blueGrey900,
-                          ),
-                        ),
-                        pw.Text(
-                          'Günlük Satış Defteri Raporu',
-                          style: pw.TextStyle(
-                            font: fontRegular,
-                            fontSize: 11,
-                            color: PdfColors.grey700,
-                          ),
-                        ),
-                      ],
-                    ),
-                    pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
-                      children: [
-                        pw.Text(
-                          'Tarih: $dateName',
-                          style: pw.TextStyle(font: fontBold, fontSize: 13),
-                        ),
-                        pw.Text(
-                          'Toplam Ciro: ${currencyFormat.format(totalRevenue)}',
-                          style: pw.TextStyle(
-                            font: fontBold,
-                            fontSize: 13,
-                            color: PdfColors.green800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                pw.SizedBox(height: 10),
-                pw.Divider(thickness: 1.5, color: PdfColors.blueGrey300),
-                pw.SizedBox(height: 16),
-              ],
-            );
-          },
-          build: (pw.Context context) {
-            return [
-              pw.TableHelper.fromTextArray(
-                context: context,
-                data: tableData,
-                headerStyle: pw.TextStyle(
-                  font: fontBold,
-                  fontSize: 9,
-                  color: PdfColors.white,
-                ),
-                headerDecoration: const pw.BoxDecoration(
-                  color: PdfColors.blueGrey900,
-                ),
-                cellStyle: pw.TextStyle(font: fontRegular, fontSize: 9),
-                cellAlignment: pw.Alignment.centerLeft,
-                border: pw.TableBorder.all(
-                  color: PdfColors.grey400,
-                  width: 0.5,
-                ),
-                oddRowDecoration: const pw.BoxDecoration(
-                  color: PdfColors.grey100,
-                ),
-                columnWidths: {
-                  0: const pw.FixedColumnWidth(38),
-                  1: const pw.FlexColumnWidth(),
-                  2: const pw.FixedColumnWidth(34),
-                  3: const pw.FixedColumnWidth(68),
-                  4: const pw.FixedColumnWidth(72),
-                  5: const pw.FixedColumnWidth(118),
-                },
-              ),
-            ];
-          },
-        ),
+    if (mounted) {
+      await ErpPdfPreviewPage.show(
+        context,
+        title:
+            'On-Par Satış Defteri ($dateName)',
+        fileName: fileName,
+        pdfBytes: bytes,
       );
-
-      final bytes = await pdf.save();
-      final safeDateStr = DateFormat('dd_MM_yyyy').format(selectedDate);
-      final fileName = 'OnPar_Satis_Defteri_$safeDateStr.pdf';
-
-      if (isShare &&
-          !(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
-        await Printing.sharePdf(bytes: bytes, filename: fileName);
-      } else if (mounted) {
-        await ErpPdfPreviewPage.show(
-          context,
-          title:
-              'On-Par Günlük Satış Defteri (${DateFormat('dd.MM.yyyy').format(selectedDate)})',
-          fileName: fileName,
-          pdfBytes: bytes,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        AppSnackBar.showError(
-          context,
-          'Hata oluştu: ${DioErrorHandler.getErrorMessage(e)}',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isGeneratingPdf = false);
     }
   }
 
@@ -798,16 +924,28 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     return AppColors.energeticOrange;
   }
 
-  void _openSaleReceiptDetail(SaleRecord clicked, List<SaleRecord> daySales) {
+  Future<void> _openSaleReceiptDetail(SaleRecord clicked) async {
     List<SaleRecord> groupedRecords = [clicked];
     String receiptNo = 'FIS-${clicked.id ?? '0'}';
 
     if (clicked.isTorosVirman && clicked.workOrderId != null) {
-      groupedRecords = daySales
-          .where((s) => s.isTorosVirman && s.workOrderId == clicked.workOrderId)
-          .toList();
-      if (groupedRecords.isEmpty) groupedRecords = [clicked];
       receiptNo = clicked.workOrderNumber ?? 'TOROS-WO-${clicked.workOrderId}';
+      // İş emrinin kalemleri başka sayfaya düşmüş veya aramayla elenmiş olabilir: o günün virmanları sorulur.
+      final day = clicked.createdAt == null ? null : ledgerToday(clicked.createdAt!);
+      try {
+        final virmans = await fetchAllLedgerSales(
+          ref.read(sparePartRepositoryProvider),
+          SalesHistoryFilter(startDate: day, endDate: day, paymentMethod: 'TOROS_VIRMAN'),
+        );
+        final group = virmans.items.where((s) => s.workOrderId == clicked.workOrderId).toList();
+        if (group.isNotEmpty) groupedRecords = group;
+      } catch (e) {
+        if (mounted) {
+          AppSnackBar.showError(context, 'Fiş açılamadı: ${DioErrorHandler.getErrorMessage(e)}');
+        }
+        return;
+      }
+      if (!mounted) return;
     }
 
     Navigator.push(
@@ -821,245 +959,128 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final salesAsync = ref.watch(dailyLedgerSalesProvider);
-    final selectedDate = ref.watch(ledgerDateProvider);
-    final formattedDate = DateFormat(
-      'dd MMMM yyyy',
-      'tr_TR',
-    ).format(selectedDate);
-
-    final roleAsync = ref.watch(userRoleProvider);
-    final isAdmin = isManagerOrOwner(roleAsync.value);
-    final isWide = MediaQuery.sizeOf(context).width >= 860;
+    final pageAsync = ref.watch(salesLedgerPageProvider);
+    final query = ref.watch(salesLedgerQueryProvider);
+    final isAdmin = isManagerOrOwner(ref.watch(userRoleProvider).value);
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 860;
+    final (start, end) = query.range(_today, isAdmin: isAdmin);
+    final multiDay = start == null || start != end;
+    final timeFormat = DateFormat(multiDay ? 'dd.MM.yy HH:mm' : 'HH:mm');
+    final page = pageAsync.isLoading && !pageAsync.isRefreshing ? null : pageAsync.value;
+    final half = (width - 32 - 10) / 2;
 
     return Scaffold(
       backgroundColor: AppColors.bg(context),
+      resizeToAvoidBottomInset: false, // telefonda klavye filtre bandını sıkıştırmasın
       appBar: AppBar(
-        title: const Text('Günlük Satış Defteri'),
+        title: const Text('Satış Defteri'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Yenile',
-            onPressed: () => ref.invalidate(salesHistoryProvider),
+            onPressed: () => ref.invalidate(salesLedgerPageProvider),
           ),
-          if (isAdmin)
-            salesAsync.maybeWhen(
-              data: (sales) {
-                if (sales.isEmpty) return const SizedBox.shrink();
-                final total = sales.fold<double>(
-                  0,
-                  (sum, item) => sum + item.totalPrice,
-                );
-                if (_isGeneratingPdf) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14),
-                    child: Center(
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  );
-                }
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.table_view_outlined,
-                        color: AppColors.successGreen,
-                      ),
-                      tooltip: 'Excel / CSV Dışa Aktar',
-                      onPressed: () {
-                        final headers = [
-                          'Fiş No',
-                          'Tarih / Saat',
-                          'Parça Adı',
-                          'Adet',
-                          'Birim Fiyat (TL)',
-                          'Toplam Tutar (TL)',
-                          'Ödeme Yöntemi',
-                          'Müşteri / Plaka / Not',
-                        ];
-                        final rows = sales.map((s) {
-                          return [
-                            s.id ?? '',
-                            s.createdAt != null
-                                ? DateFormat(
-                                    'dd.MM.yyyy HH:mm',
-                                  ).format(s.createdAt!.toLocal())
-                                : '',
-                            s.partName ?? '',
-                            s.quantity,
-                            s.unitPrice.toStringAsFixed(2),
-                            s.totalPrice.toStringAsFixed(2),
-                            s.paymentMethod,
-                            [
-                              if (s.buyerName != null &&
-                                  s.buyerName!.isNotEmpty)
-                                s.buyerName!,
-                              if (s.vehiclePlate != null &&
-                                  s.vehiclePlate!.isNotEmpty)
-                                s.vehiclePlate!,
-                              if (s.notes != null && s.notes!.isNotEmpty)
-                                s.notes!,
-                            ].join(' | '),
-                          ];
-                        }).toList();
-                        CsvExportService.exportAndNotify(
-                          context,
-                          baseFileName:
-                              'OnPar_Satis_Defteri_${DateFormat('yyyyMMdd').format(selectedDate)}',
-                          headers: headers,
-                          rows: rows,
-                        );
-                      },
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.picture_as_pdf_outlined,
-                        color: AppColors.energeticOrange,
-                      ),
-                      tooltip: 'A4 PDF Önizle & Yazdır',
-                      onPressed: () => _handlePdfAction(
-                        sales,
-                        selectedDate,
-                        total,
-                        isShare: false,
-                      ),
-                    ),
-                  ],
-                );
-              },
-              orElse: () => const SizedBox.shrink(),
+          if (_isExporting)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: Center(
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            )
+          else if (isAdmin && page != null && page.total > 0) ...[
+            IconButton(
+              icon: const Icon(Icons.table_view_outlined, color: AppColors.successGreen),
+              tooltip: 'Excel / CSV Dışa Aktar',
+              onPressed: () => _export(asPdf: false),
             ),
+            IconButton(
+              icon: const Icon(Icons.picture_as_pdf_outlined, color: AppColors.energeticOrange),
+              tooltip: 'A4 PDF Önizle & Yazdır',
+              onPressed: () => _export(asPdf: true),
+            ),
+          ],
         ],
       ),
       body: Column(
         children: [
-          // KESKİN ENDÜSTRİYEL ÜST ÖZET VE TARİH SEÇİM BANDI (1px alt sınır)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
               color: AppColors.surface(context),
-              border: Border(
-                bottom: BorderSide(color: AppColors.border(context), width: 1),
-              ),
+              border: Border(bottom: BorderSide(color: AppColors.border(context))),
             ),
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 16,
-              runSpacing: 10,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildPlateFilterField(context, isAdmin),
-                Builder(
-                  builder: (_) {
-                    final plateMode =
-                        isAdmin && ref.watch(ledgerPlateFilterProvider).isNotEmpty;
-                    final isToday =
-                        ErpDatePicker.dateOnly(selectedDate) ==
-                        ErpDatePicker.dateOnly(DateTime.now());
-                    return ErpDateCard(
-                      date: selectedDate,
-                      overrideTitle: plateMode ? 'Tüm tarihler (plaka)' : null,
-                      onTap: () => _selectDateCupertino(context, ref, isAdmin),
-                      onPrevious: isAdmin && !plateMode
-                          ? () => _shiftLedgerDay(ref, -1)
-                          : null,
-                      onNext: isAdmin && !plateMode && !isToday
-                          ? () => _shiftLedgerDay(ref, 1)
-                          : null,
-                    );
-                  },
+                if (isAdmin) ...[
+                  _buildPresetChips(query.preset, isWide),
+                  const SizedBox(height: 10),
+                ],
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    if (isAdmin) _buildDateCard(start, end) else ErpDateCard(date: start),
+                    _buildTextFilter(
+                      controller: _searchCtrl,
+                      label: 'Müşteri, parça veya satış no',
+                      icon: Icons.search_rounded,
+                      active: query.search.isNotEmpty,
+                      width: isWide ? 260 : width - 32,
+                    ),
+                    _buildTextFilter(
+                      controller: _plateCtrl,
+                      label: 'Plaka',
+                      icon: Icons.directions_car_outlined,
+                      active: query.plate.isNotEmpty,
+                      width: isWide ? 170 : half,
+                      isPlate: true,
+                    ),
+                    _buildPaymentFilter(query.paymentMethod, isWide ? 190 : half),
+                  ],
                 ),
-                salesAsync.maybeWhen(
-                  data: (sales) {
-                    final totalRevenue = sales.fold<double>(
-                      0,
-                      (sum, item) => sum + item.totalPrice,
-                    );
-                    final virmanRevenue = sales
-                        .where((s) => s.isTorosVirman)
-                        .fold<double>(0, (sum, item) => sum + item.totalPrice);
-                    final totalItems = sales.fold<int>(
-                      0,
-                      (sum, item) => sum + item.quantity,
-                    );
-                    return Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 12,
-                      runSpacing: 8,
-                      children: [
-                        ErpCodePill(
-                          text: '${sales.length} İşlem • $totalItems Adet',
-                        ),
-                        if (virmanRevenue > 0)
-                          ErpStatusBadge(
-                            label:
-                                'Toros Virman: ${currencyFormat.format(virmanRevenue)}',
-                            color: AppColors.energeticOrange,
-                            icon: Icons.swap_horiz_rounded,
-                          ),
-                        if (isAdmin)
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                virmanRevenue > 0
-                                    ? 'Toplam Defter Hacmi (POS + Virman)'
-                                    : 'Seçili Gün Cirosu',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textTertiary(context),
-                                ),
-                              ),
-                              Text(
-                                currencyFormat.format(totalRevenue),
-                                style: ErpTheme.tabular(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.successGreen,
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    );
-                  },
-                  orElse: () => const SizedBox.shrink(),
-                ),
+                if (page != null) ...[
+                  const SizedBox(height: 10),
+                  _buildSummaryStrip(page.summary, isAdmin),
+                ],
               ],
             ),
           ),
 
           Expanded(
-            child: salesAsync.when(
-              data: (sales) {
+            child: pageAsync.when(
+              data: (data) {
+                final sales = data.items;
                 if (sales.isEmpty) {
+                  final canWiden = isAdmin && query.preset != LedgerDatePreset.all;
                   return StateFeedbackWidget.empty(
                     icon: Icons.receipt_long_outlined,
                     title: 'Satış Kaydı Yok',
-                    message:
-                        '$formattedDate tarihine ait satış kaydı bulunmuyor.',
+                    message: '${_rangeLabel(start, end)} için seçili filtrelere uyan satış bulunmuyor.',
+                    actionLabel: canWiden ? 'Tüm Zamanlarda Ara' : null,
+                    actionIcon: canWiden ? Icons.manage_search_rounded : null,
+                    onAction: canWiden ? () => _query.setPreset(LedgerDatePreset.all) : null,
                   );
                 }
 
                 if (isWide) {
-                  final totalRev = sales.fold<double>(
-                    0,
-                    (sum, item) => sum + item.totalPrice,
-                  );
                   return Padding(
                     padding: const EdgeInsets.all(16),
                     child: ErpDataTable<SaleRecord>(
                       items: sales,
-                      onRowTap: (sale) => _openSaleReceiptDetail(sale, sales),
+                      onRowTap: (sale) => _openSaleReceiptDetail(sale),
                       columns: [
-                        const ErpTableColumn(label: 'Saat', fixedWidth: 74),
+                        ErpTableColumn(
+                          label: multiDay ? 'Tarih' : 'Saat',
+                          fixedWidth: multiDay ? 118 : 74,
+                        ),
                         const ErpTableColumn(
                           label: 'Satılan Parça / İş Emri',
                           flex: 4,
@@ -1088,14 +1109,14 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                         if (isAdmin)
                           const ErpTableColumn(
                             label: 'İşlem',
-                            fixedWidth: 76,
+                            fixedWidth: 124,
                             alignment: Alignment.centerRight,
                           ),
                       ],
                       rowBuilder: (ctx, sale, _) {
                         final localDate = sale.createdAt?.toLocal();
                         final timeStr = localDate != null
-                            ? DateFormat('HH:mm').format(localDate)
+                            ? timeFormat.format(localDate)
                             : '-';
                         final payColor = _paymentColor(sale);
 
@@ -1229,7 +1250,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                     padding: EdgeInsets.zero,
                                     tooltip: 'Toros Virman Fiş Detayı',
                                     onPressed: () =>
-                                        _openSaleReceiptDetail(sale, sales),
+                                        _openSaleReceiptDetail(sale),
                                   )
                                 : Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -1287,28 +1308,6 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                   ),
                         ];
                       },
-                      footer: isAdmin
-                          ? Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'Toplam Kayıt: ${sales.length}',
-                                  style: ErpTheme.tabular(
-                                    fontSize: 11.5,
-                                    color: AppColors.textSecondary(context),
-                                  ),
-                                ),
-                                Text(
-                                  'Günlük Defter Toplamı: ${currencyFormat.format(totalRev)}',
-                                  style: ErpTheme.tabular(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.successGreen,
-                                  ),
-                                ),
-                              ],
-                            )
-                          : null,
                     ),
                   );
                 }
@@ -1320,7 +1319,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                     final sale = sales[index];
                     final localDate = sale.createdAt?.toLocal();
                     final timeString = localDate != null
-                        ? DateFormat('HH:mm').format(localDate)
+                        ? timeFormat.format(localDate)
                         : '-';
                     final payColor = _paymentColor(sale);
 
@@ -1330,7 +1329,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                         borderRadius: BorderRadius.circular(
                           ErpTheme.cardRadius,
                         ),
-                        onTap: () => _openSaleReceiptDetail(sale, sales),
+                        onTap: () => _openSaleReceiptDetail(sale),
                         child: Padding(
                           padding: const EdgeInsets.all(12),
                           child: Column(
@@ -1471,10 +1470,11 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => StateFeedbackWidget.error(
                 error: err,
-                onRetry: () => ref.invalidate(salesHistoryProvider),
+                onRetry: () => ref.invalidate(salesLedgerPageProvider),
               ),
             ),
           ),
+          if (page != null) _buildPager(page),
         ],
       ),
     );

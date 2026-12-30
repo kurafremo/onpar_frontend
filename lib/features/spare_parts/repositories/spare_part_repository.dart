@@ -8,6 +8,7 @@ import '../../../core/network/dio_error_handler.dart';
 import '../../../core/network/in_flight.dart';
 import '../models/spare_part_model.dart';
 import '../models/sale_record_model.dart';
+import '../models/sales_history_page_model.dart';
 import '../../toros/models/cross_shop_models.dart';
 
 /// Barkod akışı zaman aşımı sabitleri.
@@ -280,6 +281,32 @@ class SparePartRepository {
           queryParameters: params.isEmpty ? null : params,
         );
         return _parseSalesList(fallback.data);
+      }
+      throw Exception('Satış geçmişi çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    } catch (e) {
+      throw Exception('Satış verisi işlenemedi: ${DioErrorHandler.getErrorMessage(e)}');
+    }
+  }
+
+  /// Satış defteri sayfası ve sunucu özeti (/api/sales/history/paged). [limit] en çok 200.
+  Future<SalesHistoryPage> getSalesHistoryPage(
+    SalesHistoryFilter filter, {
+    int offset = 0,
+    int limit = 50,
+  }) async {
+    final params = {...filter.toQuery(), 'limit': limit, 'offset': offset};
+    try {
+      Response<dynamic> response;
+      try {
+        response = await dioClient.get('/api/sales/history/paged', queryParameters: params);
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 404) rethrow;
+        response = await dioClient.get('/sales/history/paged', queryParameters: params);
+      }
+      return SalesHistoryPage.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      if (const [404, 405].contains(e.response?.statusCode)) {
+        throw Exception('Sunucu güncel değil: satış defteri için önce sunucu güncellenmeli.');
       }
       throw Exception('Satış geçmişi çekilemedi: ${DioErrorHandler.getErrorMessage(e)}');
     } catch (e) {

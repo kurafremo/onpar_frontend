@@ -31,7 +31,9 @@ test/                                widget + birim testleri
 - Modal açarken `HardwareBarcodeService().isGlobalModalSuppressed = true` ve `finally` içinde geri al.
 - Odaklı `TextField` varken barkod servisi tuşları yutmaz; alan kendi `onSubmitted` (Enter) ile işlem yapar.
 - Para gösterimi: `NumberFormat.currency(locale: 'tr_TR', symbol: '₺')`. Model alanları `double` (backend `float` döner); toplamları kuruş bazında yuvarla.
-- Satış geçmişi tek kaynaktan gelir: `salesHistoryProvider`. Satış yazan işlemden sonra yalnız onu `invalidate` et; günlük/aylık/defter ondan türer.
+- Satış yazan işlemden sonra yalnız `salesDataVersionProvider`'ı `invalidate` et; ekrandaki satış listeleri kendiliğinden tazelenir.
+  Ana sayfa/aylık liste `salesHistoryProvider`'dan (son 100 kayıt), Satış Defteri `salesLedgerPageProvider`'dan (sunucu sayfası + özeti) okur.
+- Satış defterinde toplamı ekrandaki satırlardan hesaplama; `summary` kullan. Dışa aktarma `fetchAllLedgerSales` ile bütün sayfaları toplar.
 - Renkli/kenarlıklı kutu içindeki `ListTile`/`SwitchListTile`, `Material(type: MaterialType.transparency)` ile sarılır (mürekkep uyarısı).
 - Plaka girişi: büyük harfe zorla, gösterimde boşluklu (`34 ABC 123`), API'ye boşluksuz gönder.
 - Sunucu hatası kullanıcıya `DioErrorHandler.getErrorMessage(e)` ile gösterilir; ham `$e` yazma.

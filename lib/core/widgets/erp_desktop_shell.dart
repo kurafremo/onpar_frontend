@@ -67,7 +67,7 @@ class ErpDesktopShell extends ConsumerWidget {
             onPressed: () {
               Navigator.pop(ctx);
               ref.read(authStateProvider.notifier).logout();
-              ref.invalidate(salesHistoryProvider);
+              ref.invalidate(salesDataVersionProvider);
             },
             child: const Text('Çıkış Yap'),
           ),

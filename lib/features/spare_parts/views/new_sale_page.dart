@@ -1083,7 +1083,7 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
               allowBelowCost: _allowBelowCost,
             );
         ref.invalidate(sparePartsProvider);
-        ref.invalidate(salesHistoryProvider);
+        ref.invalidate(salesDataVersionProvider);
         ref.invalidate(customerProvider);
       } else {
         await ref.read(sparePartsProvider.notifier).recordBulkSale(records);

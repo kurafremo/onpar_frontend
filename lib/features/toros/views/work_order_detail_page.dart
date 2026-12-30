@@ -1301,7 +1301,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                   ref.invalidate(workOrderDetailProvider(order.id));
                                   ref.invalidate(serviceCustomersProvider);
                                   ref.invalidate(torosMetricsProvider);
-                                  ref.invalidate(salesHistoryProvider);
+                                  ref.invalidate(salesDataVersionProvider);
                                   ref.invalidate(executiveDashboardProvider);
                                   ref.read(workOrdersProvider.notifier).refresh();
                                   if (ctx.mounted) Navigator.pop(ctx);
@@ -1361,7 +1361,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
                                 );
                                 ref.invalidate(serviceCustomersProvider);
                                 ref.invalidate(torosMetricsProvider);
-                                ref.invalidate(salesHistoryProvider);
+                                ref.invalidate(salesDataVersionProvider);
                                 ref.invalidate(executiveDashboardProvider);
                                 ref.invalidate(executiveAlertsProvider);
                                 ref.read(workOrdersProvider.notifier).refresh();
@@ -2472,7 +2472,7 @@ ${order.items.map((i) => "• ${i.itemType == 'PART' ? '[PARÇA]' : '[İŞÇİL�
     ref.invalidate(workOrderDetailProvider(id));
     ref.invalidate(serviceCustomersProvider);
     ref.invalidate(torosMetricsProvider);
-    ref.invalidate(salesHistoryProvider);
+    ref.invalidate(salesDataVersionProvider);
     ref.read(workOrdersProvider.notifier).refresh();
   }
 

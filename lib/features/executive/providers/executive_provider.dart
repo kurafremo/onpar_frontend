@@ -70,7 +70,7 @@ class ExecutiveSummaryNotifier
     final repo = ref.read(executiveRepositoryProvider);
     await repo.settleIntercompanyTransaction(txId);
     ref.invalidate(torosMetricsProvider);
-    ref.invalidate(salesHistoryProvider);
+    ref.invalidate(salesDataVersionProvider);
     await refreshAll(silent: true);
   }
 
@@ -78,7 +78,7 @@ class ExecutiveSummaryNotifier
     final repo = ref.read(executiveRepositoryProvider);
     final result = await repo.settleAllIntercompany();
     ref.invalidate(torosMetricsProvider);
-    ref.invalidate(salesHistoryProvider);
+    ref.invalidate(salesDataVersionProvider);
     await refreshAll(silent: true);
     return result;
   }

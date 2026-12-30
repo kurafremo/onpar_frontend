@@ -62,7 +62,7 @@ class AppDrawer extends ConsumerWidget {
               Navigator.pop(ctx);
               Navigator.pop(context);
               ref.read(authStateProvider.notifier).logout();
-              ref.invalidate(salesHistoryProvider);
+              ref.invalidate(salesDataVersionProvider);
             },
             child: const Text('Çıkış Yap'),
           ),

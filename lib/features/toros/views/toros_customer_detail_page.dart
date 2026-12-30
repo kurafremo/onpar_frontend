@@ -380,7 +380,7 @@ class _TorosCustomerDetailPageState
                                 );
                                 ref.invalidate(serviceCustomersProvider);
                                 ref.invalidate(torosMetricsProvider);
-                                ref.invalidate(salesHistoryProvider);
+                                ref.invalidate(salesDataVersionProvider);
                                 ref.invalidate(executiveDashboardProvider);
                                 ref.invalidate(executiveAlertsProvider);
                                 if (ctx.mounted) Navigator.pop(ctx);
