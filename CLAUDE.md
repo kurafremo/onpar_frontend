@@ -18,6 +18,7 @@ lib/core/widgets/
 lib/features/spare_parts/            OnPar: modeller, repository, provider, sayfalar (new_sale_page, sales_ledger_page ...)
 lib/features/toros/                  Toros: iş emri, araç, müşteri
 lib/features/agents/                 Ajan Kontrol Merkezi (4 sekme, yalnız yönetici; menü, çekmece ve komut paletinde gizlenir)
+lib/features/spare_parts/views/not_found_detail_dialog.dart  Onay masasında "Neden?" penceresi (sunucunun scan_detail alanı; null = eski tarama)
 windows/runner/hardware_channel.cpp  Win32: EnumPrintersW, winspool RAW, COM seri port
 installer/onpar_erp_setup.iss        Inno Setup 6 kurulum betiği
 test/                                widget + birim testleri

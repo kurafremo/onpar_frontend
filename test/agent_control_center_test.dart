@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +10,7 @@ import 'package:on_par/core/widgets/erp_command_palette.dart';
 import 'package:on_par/core/widgets/erp_desktop_shell.dart';
 import 'package:on_par/features/agents/repositories/agent_control_repository.dart';
 import 'package:on_par/features/agents/views/agent_control_center_page.dart';
+import 'package:on_par/features/agents/views/agent_diagnostics_tab.dart';
 import 'package:on_par/features/spare_parts/models/pending_approval_model.dart';
 import 'package:on_par/features/spare_parts/providers/auth_provider.dart';
 import 'package:on_par/features/spare_parts/providers/price_approvals_provider.dart';
@@ -73,6 +77,31 @@ class _FakeRepo extends AgentControlRepository {
           {'part_id': 6, 'name': 'Takoz', 'oem_code': null, 'issues': ['EMPTY_OEM']},
         ],
       },
+    };
+  }
+
+  @override
+  Future<Json> diagnosticsExport(int days) async {
+    calls.add('export $days');
+    if (fail) throw Exception('SocketException');
+    return {
+      'days': days,
+      'reason_codes': {'NO_LISTINGS': 1},
+      'not_found': {
+        'total': 1,
+        'items': [
+          {
+            'part_name': 'ROTİL ÖN ALT',
+            'detail': {
+              'ladder': [
+                {'step': 3, 'query': '364067 rotil', 'candidates': 0},
+              ],
+            },
+          },
+        ],
+      },
+      'domain_reliability': {'total': 1, 'items': [{'domain': 'bloklu.com', 'reliability_score': 20}]},
+      'oem_warnings': {'total_items': 2, 'counts': {'EMPTY_OEM': 2}},
     };
   }
 
@@ -160,6 +189,8 @@ class _FakeRepo extends AgentControlRepository {
   }
 }
 
+final _saved = <String, String>{};
+
 Future<void> _pump(WidgetTester tester, Widget page,
     {String role = 'admin', _FakeRepo? repo, Size size = const Size(1400, 1000)}) async {
   tester.view.physicalSize = size;
@@ -171,6 +202,7 @@ Future<void> _pump(WidgetTester tester, Widget page,
       authStateProvider.overrideWith(() => _FakeAuth(role)),
       agentControlRepositoryProvider.overrideWithValue(repo ?? _FakeRepo()),
       pendingApprovalsProvider.overrideWith(_FakeApprovals.new),
+      diagnosticsReportSaverProvider.overrideWithValue((_, name, json) async => _saved[name] = json),
       criticalSparePartsProvider.overrideWith((ref) async => []),
       salePriceQueueCountProvider.overrideWith((ref) async => 0),
     ],
@@ -354,6 +386,49 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Temizle').last);
     await _drain(tester);
     expect(repo.calls, contains('clean'));
+  });
+
+  testWidgets('teşhis raporu: seçili dönem JSON olarak kopyalanır ve indirilir', (tester) async {
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    _saved.clear();
+    final repo = _FakeRepo();
+    await _pump(tester, const AgentControlCenterPage(), repo: repo);
+    await _tab(tester, 'Sorun Teşhis & Bakım');
+    await tester.tap(find.text('30 Gün'));
+    await tester.pumpAndSettle();
+    final button = find.text('Teşhis & Bulunamadı Raporu Kopyala / İndir (JSON)');
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 bulunamayan ürün, 1 site, 2 OEM uyarısı'), findsOneWidget);
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
+    expect((clipboard, _saved.length), (null, 0));
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kopyala'));
+    await _drain(tester);
+    final copied = jsonDecode(clipboard!) as Map;
+    expect(copied['days'], 30);
+    expect(copied['reason_codes'], {'NO_LISTINGS': 1});
+    expect(copied['not_found']['items'][0]['part_name'], 'ROTİL ÖN ALT');
+    expect(copied['not_found']['items'][0]['detail']['ladder'][0]['query'], '364067 rotil');
+    expect(copied['domain_reliability']['items'][0]['domain'], 'bloklu.com');
+    expect(copied['oem_warnings']['counts'], {'EMPTY_OEM': 2});
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('İndir'));
+    await _drain(tester);
+    expect(_saved.keys.single, matches(r'^fiyat_ajani_teshis_30gun_\d{8}_\d{4}\.json$'));
+    expect(_saved.values.single, clipboard);
+    expect(repo.calls.where((c) => c == 'export 30'), hasLength(3));
   });
 
   testWidgets('dar ekranda hiçbir sekme taşmaz', (tester) async {

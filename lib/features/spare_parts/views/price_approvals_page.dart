@@ -9,6 +9,7 @@ import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/state_feedback_widget.dart';
 import '../models/pending_approval_model.dart';
 import '../providers/price_approvals_provider.dart';
+import 'not_found_detail_dialog.dart';
 import 'price_research_report.dart';
 import 'supplier_price_import.dart';
 
@@ -90,6 +91,15 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
       ),
     );
   }
+
+  Widget _whyButton(PendingPriceApproval item) => IconButton(
+        icon: const Icon(Icons.help_outline_rounded, size: 16, color: AppColors.warningAmber),
+        tooltip: 'Neden?',
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+        style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+        onPressed: () => showNotFoundDetailDialog(context, item),
+      );
 
   Widget _confidenceBadge(PendingPriceApproval item) {
     if (item.isNotFound) {
@@ -865,6 +875,8 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                             ),
                           ],
                           items: items,
+                          isRowTappable: (item) => !item.isApprovable,
+                          onRowTap: (item) => showNotFoundDetailDialog(context, item),
                           rowBuilder: (context, item, _) {
                             final isNotFound = !item.isApprovable;
                             final isIncrease = item.changePercentage >= 0;
@@ -899,17 +911,27 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                   color: AppColors.textPrimary(context),
                                 ),
                               ),
-                              Text(
-                                isNotFound
-                                    ? 'Bulunamadı'
-                                    : '₺${item.marketPrice.toStringAsFixed(2)}',
-                                style: ErpTheme.tabular(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: isNotFound
-                                      ? AppColors.textTertiary(context)
-                                      : AppColors.energeticOrange,
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      isNotFound
+                                          ? 'Bulunamadı'
+                                          : '₺${item.marketPrice.toStringAsFixed(2)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: ErpTheme.tabular(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isNotFound
+                                            ? AppColors.textTertiary(context)
+                                            : AppColors.energeticOrange,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isNotFound) _whyButton(item),
+                                ],
                               ),
                               ErpStatusBadge(
                                 label: isNotFound
@@ -985,7 +1007,10 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                         final isNotFound = !item.isApprovable;
                         final isIncrease = item.changePercentage >= 0;
 
-                        return Container(
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: isNotFound ? () => showNotFoundDetailDialog(context, item) : null,
+                          child: Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             color: AppColors.surface(context),
@@ -1085,17 +1110,23 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                           fontSize: 11,
                                         ),
                                       ),
-                                      Text(
-                                        isNotFound
-                                            ? 'Fiyat Bulunamadı'
-                                            : '₺${item.marketPrice.toStringAsFixed(2)}',
-                                        style: ErpTheme.tabular(
-                                          fontSize: isNotFound ? 13 : 15.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: isNotFound
-                                              ? AppColors.textTertiary(context)
-                                              : AppColors.energeticOrange,
-                                        ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            isNotFound
+                                                ? 'Fiyat Bulunamadı'
+                                                : '₺${item.marketPrice.toStringAsFixed(2)}',
+                                            style: ErpTheme.tabular(
+                                              fontSize: isNotFound ? 13 : 15.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: isNotFound
+                                                  ? AppColors.textTertiary(context)
+                                                  : AppColors.energeticOrange,
+                                            ),
+                                          ),
+                                          if (isNotFound) _whyButton(item),
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -1136,6 +1167,7 @@ class _PriceApprovalsPageState extends ConsumerState<PriceApprovalsPage> {
                                 ],
                               ),
                             ],
+                          ),
                           ),
                         );
                       },

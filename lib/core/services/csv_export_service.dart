@@ -48,7 +48,23 @@ class CsvExportService {
       final bytes = Uint8List.fromList(utf8.encode(csvText));
       final safeName = baseFileName.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
       final fileName = safeName.endsWith('.csv') ? safeName : '$safeName.csv';
+      if (!context.mounted) return;
+      await saveBytesAndNotify(context, fileName: fileName, bytes: bytes, label: 'Excel/CSV');
+    } catch (e) {
+      if (context.mounted) {
+        AppSnackBar.showError(context, 'Excel/CSV dışa aktarılamadı: $e');
+      }
+    }
+  }
 
+  /// Dosyayı masaüstüne (yoksa İndirilenler'e) yazar; mobilde paylaşım penceresini açar.
+  static Future<void> saveBytesAndNotify(
+    BuildContext context, {
+    required String fileName,
+    required Uint8List bytes,
+    required String label,
+  }) async {
+    try {
       final isDesktop =
           !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
@@ -70,7 +86,7 @@ class CsvExportService {
         if (context.mounted) {
           AppSnackBar.showSuccess(
             context,
-            'Excel/CSV dışa aktarıldı: ${file.path}',
+            '$label dışa aktarıldı: ${file.path}',
             actionLabel: 'Klasörde Göster',
             onAction: () async {
               if (Platform.isWindows) {
@@ -89,7 +105,7 @@ class CsvExportService {
       }
     } catch (e) {
       if (context.mounted) {
-        AppSnackBar.showError(context, 'Excel/CSV dışa aktarılamadı: $e');
+        AppSnackBar.showError(context, '$label dışa aktarılamadı: $e');
       }
     }
   }

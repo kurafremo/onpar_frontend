@@ -215,6 +215,9 @@ class ErpDataTable<T> extends StatelessWidget {
   final List<T> items;
   final List<Widget> Function(BuildContext context, T item, int index) rowBuilder;
   final void Function(T item)? onRowTap;
+
+  /// Verilirse yalnız bu koşulu sağlayan satırlar tıklanabilir.
+  final bool Function(T item)? isRowTappable;
   final ScrollController? scrollController;
   final Widget? footer;
   final bool hasMoreLoading;
@@ -225,6 +228,7 @@ class ErpDataTable<T> extends StatelessWidget {
     required this.items,
     required this.rowBuilder,
     this.onRowTap,
+    this.isRowTappable,
     this.scrollController,
     this.footer,
     this.hasMoreLoading = false,
@@ -308,7 +312,7 @@ class ErpDataTable<T> extends StatelessWidget {
                 final cells = rowBuilder(context, item, index);
 
                 return _ErpHoverTableRow(
-                  onTap: onRowTap != null ? () => onRowTap!(item) : null,
+                  onTap: onRowTap != null && (isRowTappable?.call(item) ?? true) ? () => onRowTap!(item) : null,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,

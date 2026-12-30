@@ -30,6 +30,9 @@ class PendingPriceApproval {
   final bool? isOutlierFlag;
   final String? matchType;
 
+  /// "Neden bulunamadı?" teşhisi; eski taramada ve eski sunucuda null gelir.
+  final Map<String, dynamic>? scanDetail;
+
   bool get hasEvidence => (sourceCount ?? 0) > 0 && medianPrice != null;
 
   /// Fiyatı bulunamayan kayıt (onaylanamaz).
@@ -76,6 +79,7 @@ class PendingPriceApproval {
     this.fetchedAt,
     this.isOutlierFlag,
     this.matchType,
+    this.scanDetail,
   });
 
   factory PendingPriceApproval.fromJson(Map<String, dynamic> json) {
@@ -117,6 +121,10 @@ class PendingPriceApproval {
           : null,
       isOutlierFlag: json['is_outlier'] as bool?,
       matchType: json['match_type'] as String?,
+      scanDetail: switch (json['scan_detail']) {
+        final Map m when m.isNotEmpty => Map<String, dynamic>.from(m),
+        _ => null,
+      },
     );
   }
 

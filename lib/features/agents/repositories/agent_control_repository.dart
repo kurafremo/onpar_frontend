@@ -36,6 +36,9 @@ class AgentControlRepository {
 
   Future<Json> diagnostics(int days) => _get('$_base/diagnostics', {'days': days});
 
+  /// Teşhis + Bulunamadı ürün ayrıntıları + site puanları (hassas değerler sunucuda ayıklanır).
+  Future<Json> diagnosticsExport(int days) => _get('$_base/diagnostics/export', {'days': days});
+
   Future<AgentPage> domains() async => AgentPage.fromJson(await _get('$_base/domains'));
 
   Future<String> resetCooldown(String domain) => _message(

@@ -1,12 +1,27 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/dio_error_handler.dart';
+import '../../../core/services/csv_export_service.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../spare_parts/providers/price_approvals_provider.dart';
 import '../repositories/agent_control_repository.dart';
 import 'agent_ui.dart';
+
+/// Raporu diske yazan işlev; testte sahtesi verilir.
+final diagnosticsReportSaverProvider = Provider<Future<void> Function(BuildContext, String, String)>(
+  (ref) => (context, fileName, json) => CsvExportService.saveBytesAndNotify(
+        context,
+        fileName: fileName,
+        bytes: utf8.encode(json),
+        label: 'Teşhis raporu',
+      ),
+);
 
 /// 4. Sorun Teşhis & Bakım.
 class AgentDiagnosticsTab extends ConsumerStatefulWidget {
@@ -20,23 +35,75 @@ class _AgentDiagnosticsTabState extends ConsumerState<AgentDiagnosticsTab>
     with AgentLoader<AgentDiagnosticsTab, Json> {
   int _days = 7;
   String? _oemIssue;
+  bool _exporting = false;
 
   @override
   Future<Json> fetch() => ref.read(agentControlRepositoryProvider).diagnostics(_days);
+
+  /// Seçili dönemin raporunu bir kez indirir, sonra kopyalama / kaydetme seçimini sorar.
+  Future<void> _export() async {
+    if (_exporting) return;
+    final days = _days;
+    setState(() => _exporting = true);
+    try {
+      final report = await ref.read(agentControlRepositoryProvider).diagnosticsExport(days);
+      if (!mounted) return;
+      final text = const JsonEncoder.withIndent('  ').convert(report);
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Teşhis raporu hazır • Son $days gün'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Text('${asInt(jsonMap(report['not_found'])['total'])} bulunamayan ürün, '
+                '${asInt(jsonMap(report['domain_reliability'])['total'])} site, '
+                '${asInt(jsonMap(report['oem_warnings'])['total_items'])} OEM uyarısı. '
+                'Şifre, anahtar ve bağlantı adresi içermez.'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+            OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Kopyala')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('İndir')),
+          ],
+        ),
+      );
+      if (save == null || !mounted) return;
+      if (save) {
+        final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+        await ref.read(diagnosticsReportSaverProvider)(context, 'fiyat_ajani_teshis_${days}gun_$stamp.json', text);
+      } else {
+        await Clipboard.setData(ClipboardData(text: text));
+        if (mounted) AppSnackBar.showSuccess(context, 'Teşhis raporu panoya kopyalandı.');
+      }
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, DioErrorHandler.getErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: DaysSelector(
-              days: _days,
-              onChanged: (d) {
-                _days = d;
-                reload();
-              },
-            ),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              DaysSelector(
+                days: _days,
+                onChanged: (d) {
+                  _days = d;
+                  reload();
+                },
+              ),
+              OutlinedButton.icon(
+                onPressed: _exporting ? null : _export,
+                icon: const Icon(Icons.download_rounded, size: 18),
+                label: const Text('Teşhis & Bulunamadı Raporu Kopyala / İndir (JSON)'),
+              ),
+            ],
           ),
         ),
         Expanded(
