@@ -15,6 +15,7 @@ import 'new_sale_page.dart';
 import 'critical_stock_page.dart';
 import 'price_approvals_page.dart';
 import '../providers/price_approvals_provider.dart';
+import '../../../core/navigation/shell_navigation.dart';
 import '../../../core/services/hardware_barcode_service.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/widgets/erp_ui.dart';
@@ -55,8 +56,9 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => NewSalePage(initialBarcode: barcode.trim()),
+      shellPageRoute(
+        ShellPage.pos,
+        (context) => NewSalePage(initialBarcode: barcode.trim()),
       ),
     );
   }
@@ -197,8 +199,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                       onPressed: () {
                         Navigator.push(
                           context,
-                          MaterialPageRoute(
-                            builder: (_) => const PriceApprovalsPage(),
+                          shellPageRoute(
+                            ShellPage.priceApprovals,
+                            (_) => const PriceApprovalsPage(),
                           ),
                         );
                       },
@@ -416,8 +419,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                   child: InkWell(
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (_) => const CriticalStockPage(),
+                      shellPageRoute(
+                        ShellPage.criticalStock,
+                        (_) => const CriticalStockPage(),
                       ),
                     ),
                     borderRadius: BorderRadius.circular(ErpTheme.cardRadius),
@@ -580,8 +584,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                               width: cardW,
                               onTap: () => Navigator.push(
                                 context,
-                                MaterialPageRoute(
-                                  builder: (_) => const NewSalePage(),
+                                shellPageRoute(
+                                  ShellPage.pos,
+                                  (_) => const NewSalePage(),
                                 ),
                               ),
                             ),
@@ -594,8 +599,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                               width: cardW,
                               onTap: () => Navigator.push(
                                 context,
-                                MaterialPageRoute(
-                                  builder: (_) => const SalesLedgerPage(),
+                                shellPageRoute(
+                                  ShellPage.salesLedger,
+                                  (_) => const SalesLedgerPage(),
                                 ),
                               ),
                             ),
@@ -623,8 +629,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                                 width: cardW,
                                 onTap: () => Navigator.push(
                                   context,
-                                  MaterialPageRoute(
-                                    builder: (_) => const PriceApprovalsPage(),
+                                  shellPageRoute(
+                                    ShellPage.priceApprovals,
+                                    (_) => const PriceApprovalsPage(),
                                   ),
                                 ),
                               ),

@@ -466,16 +466,49 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     );
   }
 
+  /// Yönetici her günü, personel yalnız bugünü (TSİ) değiştirebilir; sunucu da aynı kuralı uygular.
+  bool _canChange(SaleRecord sale, String? role) {
+    if (sale.id == null || sale.isTorosVirman) return false;
+    if (isManagerOrOwner(role)) return true;
+    final soldAt = sale.createdAt;
+    return !_isMechanic(role) && soldAt != null && ledgerToday(soldAt) == _today;
+  }
+
+  bool _isMechanic(String? role) => UserRole.fromString(role) == UserRole.mechanic;
+
+  static String? _reasonError(String reason) =>
+      reason.trim().length < 3 ? 'Neden en az 3 karakter olmalı.' : null;
+
   void _deleteSaleRecord(SaleRecord sale) {
+    final reasonCtrl = TextEditingController();
+    String? reasonError;
     showDialog(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
+      builder: (dialogCtx) => StatefulBuilder(builder: (dialogCtx, setDialogState) => AlertDialog(
         title: const Text(
           'Satışı İptal Et',
           style: TextStyle(color: AppColors.dangerRed),
         ),
-        content: Text(
-          'DİKKAT: "${sale.partName}" adlı satışı iptal ederseniz, satılan ${sale.quantity} adet ürün STOĞA GERİ EKLENECEKTİR.\n\nEmin misiniz?',
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'DİKKAT: "${sale.partName}" adlı satışı iptal ederseniz, satılan ${sale.quantity} adet ürün STOĞA GERİ EKLENECEKTİR.\n\nEmin misiniz?',
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: reasonCtrl,
+                  autofocus: true,
+                  maxLength: 500,
+                  decoration: InputDecoration(labelText: 'Silme nedeni *', errorText: reasonError),
+                ),
+              ],
+            ),
+          ),
         ),
         actions: [
           TextButton(
@@ -488,9 +521,13 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
               foregroundColor: Colors.white,
             ),
             onPressed: () async {
+              final reason = reasonCtrl.text.trim();
+              setDialogState(() => reasonError = _reasonError(reason));
+              if (reasonError != null) return;
               Navigator.pop(dialogCtx);
               try {
-                await ref.read(sparePartsProvider.notifier).deleteSale(sale);
+                await ref.read(sparePartsProvider.notifier).deleteSale(sale, reason: reason);
+                if (mounted) ref.invalidate(customerProvider);
                 if (!mounted) return;
                 AppSnackBar.showSuccess(
                   context,
@@ -507,7 +544,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
             child: const Text('Evet, İptal Et'),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -517,6 +554,8 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     final buyerCtrl = TextEditingController(text: sale.buyerName);
     final plateCtrl = TextEditingController(text: sale.vehiclePlate);
     final notesCtrl = TextEditingController(text: sale.notes);
+    final reasonCtrl = TextEditingController();
+    String? reasonError;
 
     final paymentOptions = <String>[
       'Nakit',
@@ -544,6 +583,13 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
       builder: (modalCtx) {
         return StatefulBuilder(
           builder: (BuildContext sheetContext, StateSetter setSheetState) {
+            final qty = int.tryParse(qtyCtrl.text.trim());
+            final price = double.tryParse(priceCtrl.text.replaceAll(',', '.').trim());
+            // Maliyet yalnız yöneticiye gelir; personelde bu uyarı hiç oluşmaz.
+            final belowCost = sale.unitBuyPrice != null &&
+                qty != null &&
+                price != null &&
+                isBelowCost(qty * price - (sale.discountAmount ?? 0), sale.unitBuyPrice! * qty);
             return Padding(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
@@ -592,6 +638,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                             'Adet',
                             Icons.numbers_rounded,
                             isNumber: true,
+                            onChanged: (_) => setSheetState(() {}),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -601,6 +648,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                             'Birim Fiyat (₺)',
                             Icons.payments_outlined,
                             isNumber: true,
+                            onChanged: (_) => setSheetState(() {}),
                           ),
                         ),
                       ],
@@ -646,6 +694,21 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                         }
                       },
                     ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: reasonCtrl,
+                      maxLength: 500,
+                      decoration: InputDecoration(
+                        labelText: 'Değişiklik nedeni *',
+                        prefixIcon: const Icon(Icons.edit_note_rounded, size: 18),
+                        errorText: reasonError,
+                      ),
+                    ),
+                    if (belowCost)
+                      const Text(
+                        'Zararına satış: tutar alış maliyetinin altında. Kaydederseniz onaylamış olursunuz.',
+                        style: TextStyle(color: AppColors.dangerRed, fontWeight: FontWeight.w600, fontSize: 12.5),
+                      ),
                     const SizedBox(height: 18),
                     SizedBox(
                       width: double.infinity,
@@ -674,6 +737,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                   );
                                   return;
                                 }
+                                final reason = reasonCtrl.text.trim();
+                                setSheetState(() => reasonError = _reasonError(reason));
+                                if (reasonError != null) return;
                                 setSheetState(() => isSaving = true);
                                 try {
                                   final updatedRecord = SaleRecord(
@@ -690,6 +756,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                     notes: notesCtrl.text.trim(),
                                     paymentMethod: selectedPaymentMethod,
                                     customerId: sale.customerId,
+                                    allowBelowCost: belowCost,
                                     createdAt: sale.createdAt,
                                   );
 
@@ -698,7 +765,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                       .updateExistingSale(
                                         sale.id!.toString(),
                                         updatedRecord,
+                                        reason: reason,
                                       );
+                                  if (mounted) ref.invalidate(customerProvider);
 
                                   if (modalCtx.mounted) {
                                     Navigator.pop(modalCtx);
@@ -749,9 +818,11 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
     String label,
     IconData icon, {
     bool isNumber = false,
+    ValueChanged<String>? onChanged,
   }) {
     return TextField(
       controller: controller,
+      onChanged: onChanged,
       keyboardType: isNumber ? TextInputType.number : TextInputType.text,
       style: TextStyle(
         fontSize: 13.5,
@@ -961,7 +1032,9 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
   Widget build(BuildContext context) {
     final pageAsync = ref.watch(salesLedgerPageProvider);
     final query = ref.watch(salesLedgerQueryProvider);
-    final isAdmin = isManagerOrOwner(ref.watch(userRoleProvider).value);
+    final role = ref.watch(userRoleProvider).value;
+    final isAdmin = isManagerOrOwner(role);
+    final showActions = !_isMechanic(role);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= 860;
     final (start, end) = query.range(_today, isAdmin: isAdmin);
@@ -1106,7 +1179,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                           fixedWidth: 120,
                           alignment: Alignment.centerRight,
                         ),
-                        if (isAdmin)
+                        if (showActions)
                           const ErpTableColumn(
                             label: 'İşlem',
                             fixedWidth: 124,
@@ -1234,7 +1307,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                   : AppColors.successGreen,
                             ),
                           ),
-                          if (isAdmin)
+                          if (showActions)
                             sale.isTorosVirman
                                 ? IconButton(
                                     icon: const Icon(
@@ -1252,6 +1325,8 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                     onPressed: () =>
                                         _openSaleReceiptDetail(sale),
                                   )
+                                : !_canChange(sale, role)
+                                ? const SizedBox.shrink()
                                 : Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -1271,7 +1346,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                         onPressed: () =>
                                             _showEditSaleModal(sale),
                                       ),
-                                      if (isAdmin && sale.id != null)
+                                      if (isAdmin)
                                         IconButton(
                                           icon: const Icon(
                                             Icons.percent_rounded,
@@ -1387,16 +1462,17 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                     ErpCodePill(
                                       text: '#${sale.workOrderNumber}',
                                     ),
-                                  if (isAdmin && !sale.isTorosVirman) ...[
+                                  if (_canChange(sale, role)) ...[
                                     IconButton(
                                       icon: const Icon(
                                         Icons.edit_outlined,
                                         size: 17,
                                       ),
+                                      tooltip: 'Düzenle',
                                       visualDensity: VisualDensity.compact,
                                       onPressed: () => _showEditSaleModal(sale),
                                     ),
-                                    if (sale.id != null)
+                                    if (isAdmin)
                                       IconButton(
                                         icon: const Icon(
                                           Icons.percent_rounded,
@@ -1413,6 +1489,7 @@ class _SalesLedgerPageState extends ConsumerState<SalesLedgerPage> {
                                         size: 17,
                                         color: AppColors.dangerRed,
                                       ),
+                                      tooltip: 'İptal Et / İade Al',
                                       visualDensity: VisualDensity.compact,
                                       onPressed: () => _deleteSaleRecord(sale),
                                     ),

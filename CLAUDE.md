@@ -29,10 +29,14 @@ test/                                widget + birim testleri
 - **API çağrısı** sadece `repositories/` katmanında, `dioClient` ile ve `/api/...` önekiyle. 404'te eski `/...` yoluna düşme deseni repository içinde kalır.
 - Barkod sorgularında **3 sn zaman aşımı** ve `try/finally` zorunlu; "aranıyor" durumu asla açık kalmamalı. 404 = "Kayıtsız Ürün".
 - Modal açarken `HardwareBarcodeService().isGlobalModalSuppressed = true` ve `finally` içinde geri al.
+- Aynı barkodun ikinci okutması ikinci adettir: `GlobalBarcodeListenerWidget` yalnız 150 ms içindeki çift bildirimi yok sayar, bu süreyi büyütme.
+- Okuyucu da klavyedir: rakam kısayollu modalda tuşu hemen çalıştırma, arkasından tuş gelip gelmediğini bekle (`BarcodeActionBottomSheet._scannerKeyGap`).
 - Odaklı `TextField` varken barkod servisi tuşları yutmaz; alan kendi `onSubmitted` (Enter) ile işlem yapar.
 - Para gösterimi: `NumberFormat.currency(locale: 'tr_TR', symbol: '₺')`. Model alanları `double` (backend `float` döner); toplamları kuruş bazında yuvarla.
 - Satış yazan işlemden sonra yalnız `salesDataVersionProvider`'ı `invalidate` et; ekrandaki satış listeleri kendiliğinden tazelenir.
   Ana sayfa/aylık liste `salesHistoryProvider`'dan (son 100 kayıt), Satış Defteri `salesLedgerPageProvider`'dan (sunucu sayfası + özeti) okur.
+- Yan menü: hedefe gitmeden önce `shellNavigationProvider` ile sekmelerdeki itilmiş sayfalar kapanır. Menüde satırı olan bir sayfayı sekme
+  içinden açarken `MaterialPageRoute` yerine `shellPageRoute(ShellPage.x, ...)` kullan; vurgu sayfayı bu addan tanır.
 - Satış defterinde toplamı ekrandaki satırlardan hesaplama; `summary` kullan. Dışa aktarma `fetchAllLedgerSales` ile bütün sayfaları toplar.
 - Renkli/kenarlıklı kutu içindeki `ListTile`/`SwitchListTile`, `Material(type: MaterialType.transparency)` ile sarılır (mürekkep uyarısı).
 - Plaka girişi: büyük harfe zorla, gösterimde boşluklu (`34 ABC 123`), API'ye boşluksuz gönder.

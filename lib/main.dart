@@ -9,6 +9,7 @@ import 'features/spare_parts/views/part_list_page.dart';
 import 'features/spare_parts/views/new_sale_page.dart';
 import 'features/spare_parts/views/login_page.dart';
 import 'features/spare_parts/providers/auth_provider.dart';
+import 'core/navigation/shell_navigation.dart';
 import 'core/network/dio_client.dart';
 import 'core/services/hardware_barcode_service.dart';
 import 'core/widgets/offline_status_banner.dart';
@@ -192,6 +193,9 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     GlobalKey<NavigatorState>(),
   ];
 
+  late final List<ShellRouteObserver> _routeObservers =
+      ref.read(shellNavigationProvider.notifier).attach(_navigatorKeys.length);
+
   final List<Widget> _pages = const [
     HomePage(),
     PartsListPage(),
@@ -210,6 +214,7 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   Widget _buildTabNavigator(int index) {
     return Navigator(
       key: _navigatorKeys[index],
+      observers: [_routeObservers[index]],
       onUnknownRoute: ErpErrorBoundary.onUnknownRoute,
       onGenerateRoute: (routeSettings) {
         return MaterialPageRoute(builder: (context) => _pages[index]);

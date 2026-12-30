@@ -217,11 +217,11 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
     }
   }
 
-  Future<void> deleteSale(SaleRecord record) async {
+  Future<void> deleteSale(SaleRecord record, {required String reason}) async {
     try {
       if (record.id == null) return;
       final repository = ref.read(sparePartRepositoryProvider);
-      await repository.deleteSale(record.id!);
+      await repository.deleteSale(record.id!, reason: reason);
       ref.invalidate(salesDataVersionProvider);
       ref.invalidateSelf();
     } catch (e) {
@@ -229,10 +229,10 @@ class SparePartsNotifier extends AsyncNotifier<List<SparePart>> {
     }
   }
 
-  Future<void> updateExistingSale(String saleId, SaleRecord updatedRecord) async {
+  Future<void> updateExistingSale(String saleId, SaleRecord updatedRecord, {required String reason}) async {
     try {
       final repository = ref.read(sparePartRepositoryProvider);
-      await repository.updateSale(saleId, updatedRecord);
+      await repository.updateSale(saleId, updatedRecord, reason: reason);
       ref.invalidate(brandSummaryProvider);
       ref.invalidate(brandPartsProvider);
       ref.invalidate(salesDataVersionProvider);

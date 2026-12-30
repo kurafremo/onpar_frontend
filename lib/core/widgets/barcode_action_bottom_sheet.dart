@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -110,9 +112,24 @@ class _BarcodeActionBottomSheetState
   late BarcodeSheetContext _mode;
   bool _isAddingToHintOrder = false;
 
+  /// Pencere açıkken aynı barkod yeniden okutuldukça artar; seçilen işlem bu adetle yapılır.
+  int _scanCount = 1;
+  VoidCallback? _unregisterScanHandler;
+
+  /// Okuyucu da klavyedir: rakamı kısayol saymadan önce arkasından tuş gelip gelmediğine bakılır.
+  static const _scannerKeyGap = Duration(milliseconds: 150);
+  Timer? _keyGapTimer;
+  VoidCallback? _pendingShortcut;
+
   @override
   void initState() {
     super.initState();
+    _unregisterScanHandler = HardwareBarcodeService().registerScopedHandler(
+      debugLabel: 'Barkod penceresi',
+      contextGetter: () => context,
+      isVisible: () => mounted,
+      onBarcode: _onRescan,
+    );
     _mode = widget.initialContext ?? _resolveInitialMode();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
@@ -121,6 +138,8 @@ class _BarcodeActionBottomSheetState
 
   @override
   void dispose() {
+    _keyGapTimer?.cancel();
+    _unregisterScanHandler?.call();
     _focusNode.dispose();
     super.dispose();
   }
@@ -163,6 +182,21 @@ class _BarcodeActionBottomSheetState
     return '$brand${p.name}';
   }
 
+  bool _onRescan(String barcode) {
+    final part = widget.part;
+    final key = HardwareBarcodeService.canonicalAlphanumericKey(barcode);
+    final isSamePart = [part.barcode, part.oemCode]
+        .any((code) => HardwareBarcodeService.canonicalAlphanumericKey(code) == key);
+    if (!isSamePart) {
+      AppSnackBar.showWarning(context, 'Farklı barkod okutuldu; önce açık pencerede işlem seçin.');
+    } else if (part.stockQuantity > 0 && _scanCount >= part.stockQuantity) {
+      AppSnackBar.showWarning(context, 'Stokta daha fazla ürün yok! (Mevcut: ${part.stockQuantity} Adet)');
+    } else {
+      setState(() => _scanCount++);
+    }
+    return true;
+  }
+
   // ---------------------------------------------------------------- OnPar
   void _addToCartAction() {
     final part = widget.part;
@@ -177,7 +211,7 @@ class _BarcodeActionBottomSheetState
         .fold(0, (sum, item) => sum + item.quantity);
 
     final rootCtx = rootNavigatorKey.currentContext;
-    if (currentQty >= part.stockQuantity) {
+    if (currentQty + _scanCount > part.stockQuantity) {
       AppSnackBar.showWarning(
         rootCtx,
         'Stokta daha fazla ürün yok! (Mevcut: ${part.stockQuantity} Adet)',
@@ -185,10 +219,10 @@ class _BarcodeActionBottomSheetState
       return;
     }
 
-    ref.read(cartProvider.notifier).addToCart(part);
+    ref.read(cartProvider.notifier).addToCart(part, quantity: _scanCount);
     AppSnackBar.showSuccess(
       rootCtx,
-      '${part.name} sepete eklendi (${currentQty + 1}. adet).',
+      '${part.name} sepete eklendi (${currentQty + _scanCount}. adet).',
       actionLabel: 'Sepete Git',
       onAction: () {
         rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
@@ -245,7 +279,7 @@ class _BarcodeActionBottomSheetState
   void _addToLabelQueueAction() {
     HapticFeedback.mediumImpact();
     Navigator.pop(context);
-    final qty = ref.read(labelQueueProvider.notifier).add(widget.part);
+    final qty = ref.read(labelQueueProvider.notifier).add(widget.part, quantity: _scanCount);
     final total = ref.read(labelQueueProvider).length;
     AppSnackBar.showSuccess(
       rootNavigatorKey.currentContext,
@@ -275,7 +309,7 @@ class _BarcodeActionBottomSheetState
     if (id == null) return null;
     return PartTransferLine(
       sparePartId: id,
-      quantity: 1,
+      quantity: _scanCount,
       unitPrice: widget.part.sellPrice,
       description: _partDescription,
     );
@@ -306,11 +340,12 @@ class _BarcodeActionBottomSheetState
         scannedCode: _scanCode,
         matchedPart: widget.part,
         preselectedWorkOrderId: widget.activeWorkOrderIdHint,
+        initialQuantity: _scanCount,
       );
     }
   }
 
-  /// [Enter] Bu Araca Ekle: açık iş emri ekranına tek tıkla 1 adet ekler.
+  /// [Enter] Bu Araca Ekle: açık iş emri ekranına tek tıkla okutulan adet kadar ekler.
   Future<void> _addToHintOrderAction() async {
     final orderId = widget.activeWorkOrderIdHint;
     if (orderId == null || _isAddingToHintOrder) return;
@@ -326,7 +361,7 @@ class _BarcodeActionBottomSheetState
             itemType: 'PART',
             productId: int.tryParse(widget.part.id ?? ''),
             description: _partDescription,
-            quantity: 1,
+            quantity: _scanCount.toDouble(),
             unitPrice: widget.part.sellPrice,
           );
       ref.invalidate(workOrderDetailProvider(orderId));
@@ -355,9 +390,23 @@ class _BarcodeActionBottomSheetState
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    bool isDigit(int n) =>
-        key == LogicalKeyboardKey(LogicalKeyboardKey.digit0.keyId + n) ||
-        key == LogicalKeyboardKey(LogicalKeyboardKey.numpad0.keyId + n);
+    final isEnter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    if (isEnter || key.keyLabel.length == 1 || (event.character?.trim().isNotEmpty ?? false)) {
+      final inBurst = _keyGapTimer?.isActive ?? false;
+      _keyGapTimer?.cancel();
+      _pendingShortcut = inBurst || isEnter ? null : _shortcutFor(key);
+      _keyGapTimer = Timer(_scannerKeyGap, () {
+        final shortcut = _pendingShortcut;
+        _pendingShortcut = null;
+        if (mounted) shortcut?.call();
+      });
+      if (inBurst) return KeyEventResult.handled; // okuyucunun rakamları ve sondaki Enter'ı
+      if (isEnter && _mode == BarcodeSheetContext.toros && widget.activeWorkOrderIdHint != null) {
+        _addToHintOrderAction();
+        return KeyEventResult.handled;
+      }
+      return _pendingShortcut == null ? KeyEventResult.ignored : KeyEventResult.handled;
+    }
 
     if (key == LogicalKeyboardKey.escape) {
       Navigator.pop(context);
@@ -367,49 +416,26 @@ class _BarcodeActionBottomSheetState
       _toggleMode();
       return KeyEventResult.handled;
     }
-
-    if (_mode == BarcodeSheetContext.onPar) {
-      if (isDigit(1) && widget.part.stockQuantity > 0) {
-        _addToCartAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(2)) {
-        _openStockInAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(3)) {
-        _openPrintLabelOnlyAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(4)) {
-        _openPartCardAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(5) && _canAccessToros) {
-        _addToTorosWorkOrderAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(6)) {
-        _addToLabelQueueAction();
-        return KeyEventResult.handled;
-      }
-    } else {
-      if ((key == LogicalKeyboardKey.enter ||
-              key == LogicalKeyboardKey.numpadEnter) &&
-          widget.activeWorkOrderIdHint != null) {
-        _addToHintOrderAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(1)) {
-        _openNewWorkOrderWithPartAction();
-        return KeyEventResult.handled;
-      }
-      if (isDigit(2)) {
-        _openActiveWorkOrderPickerAction();
-        return KeyEventResult.handled;
-      }
-    }
     return KeyEventResult.ignored;
+  }
+
+  VoidCallback? _shortcutFor(LogicalKeyboardKey key) {
+    bool isDigit(int n) =>
+        key == LogicalKeyboardKey(LogicalKeyboardKey.digit0.keyId + n) ||
+        key == LogicalKeyboardKey(LogicalKeyboardKey.numpad0.keyId + n);
+
+    if (_mode == BarcodeSheetContext.toros) {
+      if (isDigit(1)) return _openNewWorkOrderWithPartAction;
+      if (isDigit(2)) return _openActiveWorkOrderPickerAction;
+      return null;
+    }
+    if (isDigit(1) && widget.part.stockQuantity > 0) return _addToCartAction;
+    if (isDigit(2)) return _openStockInAction;
+    if (isDigit(3)) return _openPrintLabelOnlyAction;
+    if (isDigit(4)) return _openPartCardAction;
+    if (isDigit(5) && _canAccessToros) return _addToTorosWorkOrderAction;
+    if (isDigit(6)) return _addToLabelQueueAction;
+    return null;
   }
 
   // ---------------------------------------------------------------- UI
@@ -454,6 +480,17 @@ class _BarcodeActionBottomSheetState
                     ),
                   ),
                   _buildHeader(context, part),
+                  if (_scanCount > 1) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '$_scanCount adet okutuldu',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.energeticOrange,
+                      ),
+                    ),
+                  ],
                   if (_canSwitchMode) ...[
                     const SizedBox(height: 12),
                     _buildModeSwitch(context),

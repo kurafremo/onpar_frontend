@@ -58,6 +58,7 @@ class BarcodeQuickActionDialog extends ConsumerStatefulWidget {
     required String scannedCode,
     SparePart? matchedPart,
     int? preselectedWorkOrderId,
+    int initialQuantity = 1,
   }) async {
     final safeCtx =
         context.mounted ? context : (rootNavigatorKey.currentContext ?? context);
@@ -70,6 +71,7 @@ class BarcodeQuickActionDialog extends ConsumerStatefulWidget {
           scannedCode: scannedCode,
           matchedPart: matchedPart,
           preselectedWorkOrderId: preselectedWorkOrderId,
+          initialQuantity: initialQuantity,
         ),
       );
     } finally {
@@ -1033,11 +1035,13 @@ class _QuickTransferToWorkOrderDialog extends ConsumerStatefulWidget {
   final String scannedCode;
   final SparePart? matchedPart;
   final int? preselectedWorkOrderId;
+  final int initialQuantity;
 
   const _QuickTransferToWorkOrderDialog({
     required this.scannedCode,
     required this.matchedPart,
     this.preselectedWorkOrderId,
+    this.initialQuantity = 1,
   });
 
   @override
@@ -1065,7 +1069,7 @@ class _QuickTransferToWorkOrderDialogState
           ? '${p.brand != null && p.brand!.isNotEmpty ? "${p.brand} - " : ""}${p.name}'
           : 'Yedek Parça (${widget.scannedCode})',
     );
-    _qtyController = TextEditingController(text: '1');
+    _qtyController = TextEditingController(text: '${widget.initialQuantity}');
     _priceController = TextEditingController(
       text: p != null ? p.sellPrice.toStringAsFixed(2) : '',
     );

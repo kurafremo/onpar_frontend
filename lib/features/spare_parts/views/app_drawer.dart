@@ -24,6 +24,8 @@ import '../../toros/views/new_work_order_page.dart';
 import '../../toros/views/toros_customers_page.dart';
 import '../../toros/views/toros_vehicles_page.dart';
 
+import '../../../core/navigation/shell_navigation.dart';
+import '../../../core/widgets/barcode_action_bottom_sheet.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/app_update_service.dart';
 import '../../../core/theme/erp_theme.dart';
@@ -289,6 +291,9 @@ class AppDrawer extends ConsumerWidget {
                         ref
                             .read(activeModuleProvider.notifier)
                             .switchModule(ActiveErpModule.onPar);
+                        // Son açık sekme (Katalog/POS) değil, ana sayfa gelsin.
+                        ref.read(shellNavigationProvider.notifier).popAllToRoot();
+                        ref.read(activeBottomTabIndexProvider.notifier).setTab(0);
                       },
                       isActive: activeModule == ActiveErpModule.onPar,
                     ),

@@ -1070,6 +1070,7 @@ class _NewSalePageState extends ConsumerState<NewSalePage> {
                 customerId: _selectedCustomerId ?? widget.editRecord!.customerId,
                 createdAt: widget.editRecord!.createdAt,
               ),
+              reason: 'Satış ekranından düzenlendi',
             );
       } else if (_hasFlexiblePricing) {
         // Esnek fiyat / genel indirim / karma-kısmi ödeme: sunucu tek transaction'da işler

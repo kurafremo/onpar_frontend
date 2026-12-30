@@ -490,12 +490,13 @@ class SparePartRepository {
   }
 
   /// Satış Silme / İptal (/api/sales/:id)
-  Future<void> deleteSale(String saleId) async {
+  Future<void> deleteSale(String saleId, {required String reason}) async {
+    final params = {'reason': reason};
     try {
-      await dioClient.delete('/api/sales/$saleId');
+      await dioClient.delete('/api/sales/$saleId', queryParameters: params);
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        await dioClient.delete('/sales/$saleId');
+        await dioClient.delete('/sales/$saleId', queryParameters: params);
         return;
       }
       throw Exception('Satış silinemedi: ${DioErrorHandler.getErrorMessage(e)}');
@@ -503,12 +504,20 @@ class SparePartRepository {
   }
 
   /// Satış Güncelleme (/api/sales/:id)
-  Future<void> updateSale(String saleId, SaleRecord updatedRecord) async {
+  Future<void> updateSale(String saleId, SaleRecord updatedRecord, {required String reason}) async {
+    final payload = {
+      ...updatedRecord.toJson(),
+      // Düzenlemede alanlar ekrandaki haliyle gider: not yeniden birleştirilmez, silinen alan boşaltılır.
+      'note': updatedRecord.notes ?? '',
+      'vehicle_plate': updatedRecord.vehiclePlate ?? '',
+      'buyer_name': updatedRecord.buyerName ?? '',
+      'reason': reason,
+    };
     try {
-      await dioClient.put('/api/sales/$saleId', data: updatedRecord.toJson());
+      await dioClient.put('/api/sales/$saleId', data: payload);
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
-        await dioClient.put('/sales/$saleId', data: updatedRecord.toJson());
+        await dioClient.put('/sales/$saleId', data: payload);
         return;
       }
       throw Exception('Satış güncellenemedi: ${DioErrorHandler.getErrorMessage(e)}');

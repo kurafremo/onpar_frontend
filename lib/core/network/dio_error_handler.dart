@@ -174,6 +174,10 @@ class DioErrorHandler {
     return null;
   }
 
+  /// Sunucu bu ekranın ihtiyaç duyduğu ucu henüz tanımıyor (istemci sunucudan yeni).
+  static bool isServerOutdatedError(dynamic error) =>
+      error.toString().toLowerCase().contains('sunucu güncel değil');
+
   /// Hatanın HTTP 404 Not Found kaynaklı olup olmadığını tespit eder
   static bool isNotFoundError(dynamic error) {
     if (error is DioException) {

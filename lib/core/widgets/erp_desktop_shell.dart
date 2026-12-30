@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/app_colors.dart';
+import '../navigation/shell_navigation.dart';
 import '../services/app_update_service.dart';
 import '../theme/erp_theme.dart';
 import '../theme/theme_provider.dart';
@@ -38,6 +39,20 @@ class ErpDesktopShell extends ConsumerWidget {
 
   void _pushPage(BuildContext context, Widget page) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  }
+
+  /// Yan menüden sayfa açar: sekmelerin içinde açık kalmış sayfalar önce kapanır.
+  void _openPage(BuildContext context, WidgetRef ref, Widget page) {
+    ref.read(shellNavigationProvider.notifier).popAllToRoot();
+    _pushPage(context, page);
+  }
+
+  /// Yan menüden çalışma alanına (ve OnPar sekmesine) gider. Hedef zaten seçili olsa da üstündeki
+  /// sayfalar kapanır; yoksa karttan açılan sayfada düğme hiçbir şey yapmıyor görünür.
+  void _goTo(WidgetRef ref, ActiveErpModule module, {int? tab}) {
+    ref.read(shellNavigationProvider.notifier).popAllToRoot();
+    ref.read(activeModuleProvider.notifier).switchModule(module);
+    if (tab != null) ref.read(activeBottomTabIndexProvider.notifier).setTab(tab);
   }
 
   void _confirmLogout(BuildContext context, WidgetRef ref) {
@@ -81,6 +96,10 @@ class ErpDesktopShell extends ConsumerWidget {
     final user = ref.watch(authStateProvider);
     final activeModule = ref.watch(activeModuleProvider);
     final activeTab = ref.watch(activeBottomTabIndexProvider);
+    final openPages = ref.watch(shellNavigationProvider);
+    final isOnPar = activeModule == ActiveErpModule.onPar;
+    final openPage = isOnPar ? openPages[activeTab] : null;
+    bool isTab(int index) => isOnPar && activeTab == index && openPage == null;
     final themeMode = ref.watch(themeModeProvider);
     final isDark = themeMode == ThemeMode.dark;
 
@@ -200,11 +219,7 @@ class ErpDesktopShell extends ConsumerWidget {
                           label: 'Patron Paneli',
                           icon: Icons.space_dashboard_outlined,
                           isActive: activeModule == ActiveErpModule.executive,
-                          onTap: () {
-                            ref
-                                .read(activeModuleProvider.notifier)
-                                .switchModule(ActiveErpModule.executive);
-                          },
+                          onTap: () => _goTo(ref, ActiveErpModule.executive),
                         ),
                         const SizedBox(height: 14),
                       ],
@@ -214,93 +229,66 @@ class ErpDesktopShell extends ConsumerWidget {
                         _SidebarNavItem(
                           label: 'OnPar Ana Panel',
                           icon: Icons.dashboard_outlined,
-                          isActive: activeModule == ActiveErpModule.onPar &&
-                              activeTab == 0,
-                          onTap: () {
-                            if (isAdmin) {
-                              ref
-                                  .read(activeModuleProvider.notifier)
-                                  .switchModule(ActiveErpModule.onPar);
-                            }
-                            ref
-                                .read(activeBottomTabIndexProvider.notifier)
-                                .setTab(0);
-                          },
+                          isActive: isTab(0),
+                          onTap: () => _goTo(ref, ActiveErpModule.onPar, tab: 0),
                         ),
                         _SidebarNavItem(
                           label: 'Stok & Parça Kataloğu',
                           icon: Icons.inventory_2_outlined,
-                          isActive: activeModule == ActiveErpModule.onPar &&
-                              activeTab == 1,
-                          onTap: () {
-                            if (isAdmin) {
-                              ref
-                                  .read(activeModuleProvider.notifier)
-                                  .switchModule(ActiveErpModule.onPar);
-                            }
-                            ref
-                                .read(activeBottomTabIndexProvider.notifier)
-                                .setTab(1);
-                          },
+                          isActive: isTab(1),
+                          onTap: () => _goTo(ref, ActiveErpModule.onPar, tab: 1),
                         ),
                         _SidebarNavItem(
                           label: 'Kritik Stok Uyarıları',
+                          isActive: openPage == ShellPage.criticalStock,
                           icon: Icons.warning_amber_rounded,
                           badgeCount: criticalCount,
                           badgeColor: AppColors.dangerRed,
                           onTap: () =>
-                              _pushPage(context, const CriticalStockPage()),
+                              _openPage(context, ref, const CriticalStockPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Hızlı Satış / POS',
                           icon: Icons.shopping_cart_checkout_rounded,
-                          isActive: activeModule == ActiveErpModule.onPar &&
-                              activeTab == 2,
-                          onTap: () {
-                            if (isAdmin) {
-                              ref
-                                  .read(activeModuleProvider.notifier)
-                                  .switchModule(ActiveErpModule.onPar);
-                            }
-                            ref
-                                .read(activeBottomTabIndexProvider.notifier)
-                                .setTab(2);
-                          },
+                          isActive: isTab(2) || openPage == ShellPage.pos,
+                          onTap: () => _goTo(ref, ActiveErpModule.onPar, tab: 2),
                         ),
                         _SidebarNavItem(
                           label: 'Satış Defteri',
+                          isActive: openPage == ShellPage.salesLedger,
                           icon: Icons.receipt_long_outlined,
-                          onTap: () => _pushPage(context, const SalesLedgerPage()),
+                          onTap: () => _openPage(context, ref, const SalesLedgerPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Müşteri Carileri',
                           icon: Icons.people_outline_rounded,
-                          onTap: () => _pushPage(context, CustomersPage()),
+                          onTap: () => _openPage(context, ref, CustomersPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Tedarikçi Carileri',
                           icon: Icons.local_shipping_outlined,
-                          onTap: () => _pushPage(context, const SuppliersPage()),
+                          onTap: () => _openPage(context, ref, const SuppliersPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Yeni Tedarikçi Ekle',
                           icon: Icons.add_business_outlined,
-                          onTap: () => _pushPage(context, const AddSupplierPage()),
+                          onTap: () => _openPage(context, ref, const AddSupplierPage()),
                         ),
                         if (isAdmin)
                           _SidebarNavItem(
                             label: 'Fatura İçe Aktarma',
                             icon: Icons.receipt_long_outlined,
-                            onTap: () => _pushPage(context, const PurchaseInvoicesPage()),
+                            onTap: () => _openPage(context, ref, const PurchaseInvoicesPage()),
                           ),
                         if (isAdmin)
                           _SidebarNavItem(
                             label: 'Fiyat Onay Masası',
+                            isActive: openPage == ShellPage.priceApprovals,
                             icon: Icons.verified_outlined,
                             badgeCount: pendingApprovalsCount,
                             badgeColor: AppColors.energeticOrange,
                             onTap: () =>
-                                _pushPage(context, const PriceApprovalsPage()),
+                                _openPage(context, ref, const PriceApprovalsPage()),
                           ),
                         if (isAdmin)
                           _SidebarNavItem(
@@ -308,7 +296,7 @@ class ErpDesktopShell extends ConsumerWidget {
                             icon: Icons.sell_outlined,
                             badgeCount: salePriceCount,
                             badgeColor: AppColors.accentBlue,
-                            onTap: () => _pushPage(context, const SalePriceQueuePage()),
+                            onTap: () => _openPage(context, ref, const SalePriceQueuePage()),
                           ),
                         const SizedBox(height: 14),
                       ],
@@ -319,31 +307,25 @@ class ErpDesktopShell extends ConsumerWidget {
                           label: 'İş Emirleri Paneli',
                           icon: Icons.car_repair_outlined,
                           isActive: activeModule == ActiveErpModule.toros,
-                          onTap: () {
-                            if (isAdmin) {
-                              ref
-                                  .read(activeModuleProvider.notifier)
-                                  .switchModule(ActiveErpModule.toros);
-                            }
-                          },
+                          onTap: () => _goTo(ref, ActiveErpModule.toros),
                         ),
                         _SidebarNavItem(
                           label: 'Yeni Araç Kabul',
                           icon: Icons.add_task_rounded,
                           onTap: () =>
-                              _pushPage(context, const NewWorkOrderPage()),
+                              _openPage(context, ref, const NewWorkOrderPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Servis Müşterileri',
                           icon: Icons.contacts_outlined,
                           onTap: () =>
-                              _pushPage(context, const TorosCustomersPage()),
+                              _openPage(context, ref, const TorosCustomersPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Araçlar & Geçmiş',
                           icon: Icons.directions_car_outlined,
                           onTap: () =>
-                              _pushPage(context, const TorosVehiclesPage()),
+                              _openPage(context, ref, const TorosVehiclesPage()),
                         ),
                         const SizedBox(height: 14),
                       ],
@@ -353,24 +335,24 @@ class ErpDesktopShell extends ConsumerWidget {
                         _SidebarNavItem(
                           label: 'Ajan Kontrol Merkezi',
                           icon: Icons.smart_toy_outlined,
-                          onTap: () => _pushPage(context, const AgentControlCenterPage()),
+                          onTap: () => _openPage(context, ref, const AgentControlCenterPage()),
                         ),
                         _SidebarNavItem(
                           label: 'Analitik Raporlar',
                           icon: Icons.insights_rounded,
-                          onTap: () => _pushPage(context, const AiReportPage()),
+                          onTap: () => _openPage(context, ref, const AiReportPage()),
                         ),
                         _SidebarNavItem(
                           label: 'İşlem Kayıtları',
                           icon: Icons.policy_outlined,
                           onTap: () =>
-                              _pushPage(context, const AuditLogsPage()),
+                              _openPage(context, ref, const AuditLogsPage()),
                         ),
                       ],
                       _SidebarNavItem(
                         label: 'Sistem Ayarları',
                         icon: Icons.settings_outlined,
-                        onTap: () => _pushPage(context, const SettingsPage()),
+                        onTap: () => _openPage(context, ref, const SettingsPage()),
                       ),
                     ],
                   ),

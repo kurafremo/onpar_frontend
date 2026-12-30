@@ -121,6 +121,20 @@ class StateFeedbackWidget extends StatelessWidget {
       return StateFeedbackWidget.offline(key: key, onRetry: onRetry);
     }
 
+    if (DioErrorHandler.isServerOutdatedError(error)) {
+      return StateFeedbackWidget(
+        key: key,
+        icon: Icons.system_update_alt_rounded,
+        iconColor: AppColors.warningAmber,
+        iconBgColor: AppColors.warningAmber.withValues(alpha: 0.10),
+        title: customTitle ?? 'Sunucu Güncellemesi Gerekli',
+        message: customMessage ?? DioErrorHandler.getErrorMessage(error),
+        actionLabel: onRetry != null ? 'Tekrar Dene' : null,
+        actionIcon: Icons.refresh_rounded,
+        onAction: onRetry,
+      );
+    }
+
     if (DioErrorHandler.isNotFoundError(error) ||
         errorString.contains('404') ||
         errorString.contains('not found') ||

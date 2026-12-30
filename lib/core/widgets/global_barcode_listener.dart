@@ -43,6 +43,10 @@ class GlobalBarcodeListenerWidget extends ConsumerStatefulWidget {
 class _GlobalBarcodeListenerWidgetState
     extends ConsumerState<GlobalBarcodeListenerWidget> {
   StreamSubscription<String>? _barcodeSubscription;
+  /// Tek bir okumanın çift bildirimi birkaç ms içinde gelir. Kasiyerin aynı ürünü ikinci kez
+  /// okutması ise ~200 ms ve üstüdür ve ikinci adettir; pencere büyütülürse satış eksik yazılır.
+  static const int _duplicateScanWindowMs = 150;
+
   DateTime? _lastScannedTime;
   String? _lastScannedBarcode;
 
@@ -183,11 +187,11 @@ class _GlobalBarcodeListenerWidgetState
     if (user == null) return;
     if (ErpCommandPaletteDialog.isOpen) return;
 
-    // 0.1 DEBOUNCE & DEDUPLICATION: Seri okuyuculardan 500 ms içinde gelen mükerrer verileri yoksay
+    // 0.1 Aynı okumanın çift bildirimini yoksay (ikinci okutmayı DEĞİL)
     final now = DateTime.now();
     if (_lastScannedBarcode == cleaned &&
         _lastScannedTime != null &&
-        now.difference(_lastScannedTime!).inMilliseconds < 500) {
+        now.difference(_lastScannedTime!).inMilliseconds < _duplicateScanWindowMs) {
       return;
     }
     _lastScannedBarcode = cleaned;

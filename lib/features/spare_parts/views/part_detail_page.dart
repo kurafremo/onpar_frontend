@@ -7,6 +7,7 @@ import '../providers/cart_provider.dart';
 import '../providers/spare_part_provider.dart';
 import 'edit_part_page.dart';
 import 'new_sale_page.dart';
+import '../../../core/navigation/shell_navigation.dart';
 import '../../../core/theme/erp_theme.dart';
 import '../../../core/widgets/erp_ui.dart';
 import '../../../core/widgets/print_label_modal_sheet.dart';
@@ -294,8 +295,9 @@ class PartDetailPage extends ConsumerWidget {
                                   .addToCart(currentPart);
                               Navigator.push(
                                 context,
-                                MaterialPageRoute(
-                                  builder: (context) => const NewSalePage(),
+                                shellPageRoute(
+                                  ShellPage.pos,
+                                  (context) => const NewSalePage(),
                                 ),
                               );
                             },
