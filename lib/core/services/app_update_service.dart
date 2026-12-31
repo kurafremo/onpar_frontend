@@ -6,7 +6,7 @@ import '../network/dio_error_handler.dart';
 import '../utils/snackbar_utils.dart';
 
 /// Mevcut uygulama sürümü (pubspec.yaml ile senkronize)
-const String kCurrentAppVersion = '4.7.0';
+const String kCurrentAppVersion = '4.8.0';
 
 /// Bu istemcinin bildiği en yüksek sunucu sözleşme sürümü (backend: settings.API_VERSION).
 const int kSupportedApiVersion = 1;

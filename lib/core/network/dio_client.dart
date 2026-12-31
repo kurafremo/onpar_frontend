@@ -122,7 +122,7 @@ class DioClient {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) OnParEnterpriseERP/4.7.0',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) OnParEnterpriseERP/4.8.0',
       },
     );
 

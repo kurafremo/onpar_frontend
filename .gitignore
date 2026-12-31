@@ -46,3 +46,4 @@ app.*.map.json
 
 # Gizli Çevre Değişkenleri
 .env
+*.exe

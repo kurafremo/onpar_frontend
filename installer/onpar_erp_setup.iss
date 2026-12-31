@@ -6,12 +6,12 @@
 ;        flutter build windows --release
 ;   2. Inno Setup Compiler (ISCC.exe) ile bu dosyayı derleyin:
 ;        iscc installer\onpar_erp_setup.iss
-;   3. Çıktı: installer\output\OnPar_Toros_ERP_Setup_v4.7.0.exe
+;   3. Çıktı: installer\output\OnPar_Toros_ERP_Setup_v4.8.0.exe
 ; =============================================================================
 
 #define MyAppName "On-Par & Toros Otomotiv ERP"
 #define MyAppShortName "On-Par ERP"
-#define MyAppVersion "4.7.0"
+#define MyAppVersion "4.8.0"
 #define MyAppPublisher "On-Par & Toros Otomotiv"
 #define MyAppExeName "on_par.exe"
 #define ReleaseBuildDir "..\build\windows\x64\runner\Release"
